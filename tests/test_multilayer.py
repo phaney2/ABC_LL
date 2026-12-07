@@ -286,6 +286,63 @@ def test_gate_lever_arm_scales_as_one_over_n_minus_one():
 def test_monolayer_has_no_gate_axis():
     with pytest.raises(ValueError, match="at least two layers"):
         dos.moire_gate(n_layers=1)
+    with pytest.raises(ValueError, match="at least two layers"):
+        dos.backgate(n_layers=1)
+
+
+def test_backgate_density_is_layer_independent():
+    """n = C*V is set by the gate; nothing about the stack enters it."""
+    ref = dos.BACKGATE_C * dos.BACKGATE_VMAX
+    for n in (2, 3, 4, 6, 10):
+        assert dos.backgate(n_layers=n).n_max == pytest.approx(ref, rel=1e-12)
+
+
+def test_backgate_du_range_grows_with_thickness():
+    """The same field across N-1 gaps is a proportionally larger dU.
+
+    This is the one that matters for a six-layer run: using the trilayer's
+    0.2 eV would cover 40% of the accessible range.
+    """
+    du3 = dos.backgate(n_layers=3).du_max
+    assert du3 == pytest.approx(0.1991, abs=5e-4)
+    for n in (2, 3, 4, 6, 10):
+        du = dos.backgate(n_layers=n).du_max
+        assert du == pytest.approx(du3 * (n - 1) / 2.0, rel=1e-12), n
+    assert dos.backgate(n_layers=6).du_max == pytest.approx(0.4978, abs=5e-4)
+
+
+def test_backgate_and_moire_gate_agree_at_the_trilayer():
+    """Two independent calibrations -- moire counting and a capacitance.
+
+    They share no inputs, so agreement is a real cross-check.  Pinned at 5%
+    so that changing either one deliberately still trips this.
+    """
+    k_cap = dos.backgate(n_layers=3).kappa
+    k_moire = dos.moire_gate(n_layers=3).kappa
+    assert abs(k_cap - k_moire) / k_moire < 0.05
+
+
+def test_backgate_screening_scales_the_lever_arm_only():
+    """Screening raises kappa and lowers du_max; the density is untouched."""
+    bare, scr = dos.backgate(n_layers=3), dos.backgate(n_layers=3, screening=3.5)
+    assert scr.kappa == pytest.approx(3.5 * bare.kappa, rel=1e-12)
+    assert scr.du_max == pytest.approx(bare.du_max / 3.5, rel=1e-12)
+    assert scr.n_max == pytest.approx(bare.n_max, rel=1e-12)
+
+
+def test_exporters_share_one_du_axis():
+    """plot_abc_slider.m compares the two dU axes at 1e-9 and refuses to
+    run if they differ, so the range must come from one place."""
+    sys.path.insert(0, os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+    from _cli import gate_axis
+
+    for n in (3, 6):
+        gate, du_max, du_fine = gate_axis(n)
+        assert du_max == pytest.approx(dos.backgate(n_layers=n).du_max, rel=1e-12)
+        # the refined window tracks the range, so it spans the same
+        # density at every layer count
+        assert du_fine / du_max == pytest.approx(0.0714 / 0.1991, rel=1e-3)
 
 
 # ------------------------------------------------------- the two-band model

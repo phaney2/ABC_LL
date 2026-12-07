@@ -37,7 +37,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from _cli import CACHE, banner, parse  # noqa: E402
+from _cli import CACHE, banner, gate_axis, parse  # noqa: E402
 from abc_ll import dos, landau, matio  # noqa: E402
 
 MODEL, P = parse()
@@ -52,39 +52,34 @@ NB, NDU = int(os.environ.get("NB", 160)), int(os.environ.get("NDU", 21))
 NB_MAP = int(os.environ.get("NB_MAP", 100))
 NDU_MAP = int(os.environ.get("NDU_MAP", 241))
 
+#: Interlayer screening on the gate lever arm.  This is a RECALCULATION, not
+#: a relabel: it scales kappa, so E_F at each dU is solved at S*kappa*dU and
+#: the whole fan moves.  A larger S means a given density is reached at a
+#: *smaller* dU.
+#:
+#: Relabelling the axis afterwards cannot reproduce this and is actively
+#: wrong: the map would still carry E_F solved at the bare density.
+SCREENING = float(os.environ.get("SCREENING", 1.0))
+
+#: The gate, and the dU range it can actually reach, both from the measured
+#: back-gate capacitance -- see `_cli.gate_axis` and `dos.backgate`.  The
+#: range grows with the layer count (0.199 eV at N = 3, 0.498 eV at N = 6),
+#: because the same displacement field is dropped across N-1 gaps.
+GATE, DU_MAX, DU_FINE = gate_axis(NLAYERS, screening=SCREENING)
+
 #: Both dU axes are refined near charge neutrality -- see `dos.du_grid` for
-#: why.  DU_FINE is the half width of the refined window in eV; the default
-#: 0.0714 is filling +-5 at the screening factor of 3.5 used in the MATLAB
-#: scripts.  Set the refine factor to 1 for a plain uniform grid.
+#: why.  DU_FINE is the half width of the refined window in eV.
 #:
 #: The two grids need *separate* refine factors because their base steps
 #: differ by 6x: at NDU = 41 the levels base step is 10 meV, at NDU_MAP = 241
 #: the map base step is 1.667 meV.  One shared factor would either leave the
 #: levels aliased or blow the map up to a quarter-meV grid nobody asked for.
-DU_FINE = float(os.environ.get("DU_FINE", 0.0714))
 DU_REFINE = int(os.environ.get("DU_REFINE", 4))            # DOS map
 DU_REFINE_LEV = int(os.environ.get("DU_REFINE_LEV", 1))    # levels
 
 
 def _du_grid(n_base, refine):
-    return dos.du_grid(n_base, du_max=0.20, fine=DU_FINE, refine=refine)
-
-
-#: Interlayer screening on the gate lever arm.  This is a RECALCULATION, not
-#: a relabel: it scales kappa, so E_F at each dU is solved at S*kappa*dU and
-#: the whole fan moves.  At fixed filling a larger S means a *smaller* dU --
-#: filling = 4*S*dU/du_max -- so filling 4 at S = 3.5 is the spectrum of a
-#: 57 meV displacement field, not a 200 meV one.
-#:
-#: Relabelling the axis afterwards cannot reproduce this and is actively
-#: wrong: the map would still carry E_F solved at the bare density, and its
-#: gaps would land on non-integer Landau filling.
-SCREENING = float(os.environ.get("SCREENING", 1.0))
-#: The lever arm also carries the 1/(N-1) electrostatic scaling -- the same
-#: dU spread over more interlayer gaps is a weaker internal field, so a
-#: six-layer stack reaches only 1.6 states/moire cell at dU = 200 meV.  See
-#: `dos.moire_gate`.
-GATE = dos.moire_gate(n_per_cell=4.0 * SCREENING, n_layers=NLAYERS)
+    return dos.du_grid(n_base, du_max=DU_MAX, fine=DU_FINE, refine=refine)
 
 
 def _stag():

@@ -43,11 +43,12 @@ matlab/          plot_abc, plot_abc_slider, plot_dos_shifted, plot_gatemap,
                  abc_datafile, abc_nu_lines
 matlab/trilayer_only/     not layer-aware (has its own README)
 tests/           test_validation, test_regression_n3, test_multilayer,
-                 test_semiclassical — 201 total
+                 test_semiclassical — 206 total
 data/            generated .mat — not small, not in git history by design
 ```
 
-Run tests with `python3 -m pytest tests/ -q`. Takes about 7 minutes.
+Run tests with `python3 -m pytest tests/ -q`. Takes about 4.5 minutes, or
+1 minute without the semiclassical engine, when 6 tests skip.
 
 `tests/test_regression_n3.py` asserts with `atol = 0` that nothing moved at
 `n_layers = 3`, against `tests/data/baseline_n3.npz` (committed, 59 kB,
@@ -81,9 +82,16 @@ regenerate only with `tests/make_baseline.py` and a reason).
   is `+-(2N, 2N+4, ...)`, not multiples of 4. Trilayer +-(6,10,14);
   six layers +-(12,16,20). `matlab/abc_nu_lines.m` computes it — never
   hardcode the sequence.
-- The gate lever arm scales as `1/(N-1)`: the same dU over more interlayer
-  gaps is a weaker internal field. Six layers reach 1.6 states/moire cell at
-  dU = 200 meV, not 4. `dos.moire_gate(n_layers=...)`.
+- The gate axis comes from the back-gate capacitance, `dos.backgate()`:
+  `n = C*V` (C = 6.15e15 m^-2 V^-1, V_max = 8 V) and
+  `dU = D*(N-1)*d0`. So the **density** the gate reaches is independent
+  of N, and the **dU** is not: 0.199 eV at N=3, 0.498 eV at N=6. Never
+  hardcode 0.2 — exporters get the range from `_cli.gate_axis`.
+  C is a generic number, not this sample's; it must be measured per
+  device. Report absolute density, not filling, which needs a twist
+  angle and is not comparable between samples.
+  `dos.moire_gate()` is the older filling-anchored gate, kept because
+  the regression baseline locks to it; the two agree to 4.4%.
 - `gamma2` only reaches the low-energy pair directly at N=3, where `A1-B3`
   *is* that pair. At N>3 it costs `(v pi^dg)^(N-3)`, so the ~10 meV
   Dirac-splitting story is trilayer-specific. Do not expect it at six
@@ -132,7 +140,7 @@ regenerate only with `tests/make_baseline.py` and a reason).
 ## State
 
 Working and tested at any layer count: the Landau solver, the DOS stage, the
-exporters, and the four live MATLAB plotting tools. 201 tests pass.
+exporters, and the four live MATLAB plotting tools. 206 tests pass.
 
 Data filenames always carry the layer count — `levels_full_6L.mat`,
 `dosmap_full_6L_g1meV.mat`. Built by `matio.data_name` and

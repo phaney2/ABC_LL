@@ -21,7 +21,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from abc_ll import models  # noqa: E402
+from abc_ll import dos, models  # noqa: E402
 from abc_ll.params import DEFAULT  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -65,3 +65,38 @@ def parse(default_model="full", argv=None):
 
 def banner(model, p, what):
     return (f"{model} ({p.n_layers} layers, {p.n_sites}-site basis): {what}")
+
+
+#: Half-width of the refined dU window at the trilayer, eV.  Scaled by
+#: ``(N-1)/2`` below so that it spans the same *density* range at every
+#: layer count -- a fixed number of eV would shrink in density terms
+#: exactly as fast as the lever arm weakens.
+DU_FINE_ANCHOR = 0.0714
+
+
+def gate_axis(n_layers, screening=1.0):
+    """Return ``(gate, du_max, du_fine)`` for an export.
+
+    One function, because the levels file and the zero-field file have to
+    land on *identical* dU grids -- `plot_abc_slider.m` compares the two
+    axes at 1e-9 and refuses to run if they differ -- and because the
+    range is no longer a constant that can simply be repeated in both.
+
+    The range comes from the back-gate capacitance via
+    :func:`abc_ll.dos.backgate`, so it grows with the layer count: the
+    same displacement field dropped across ``N-1`` gaps is a larger
+    potential difference.  Hardcoding the trilayer's 0.2 eV would cover
+    only 40% of the accessible range at six layers.
+
+    ``screening`` scales the lever arm but deliberately **not** the grid.
+    It is a relabelling of the gate axis, and letting it move the dU range
+    would desynchronise the two exporters whenever it was set.
+
+    ``DU_MAX`` and ``DU_FINE`` in the environment override either.
+    """
+    gate = dos.backgate(n_layers=n_layers, screening=screening)
+    unscreened = dos.backgate(n_layers=n_layers).du_max
+    du_max = float(os.environ.get("DU_MAX", unscreened))
+    du_fine = float(os.environ.get(
+        "DU_FINE", DU_FINE_ANCHOR * (n_layers - 1) / 2.0))
+    return gate, du_max, du_fine

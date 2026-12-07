@@ -35,18 +35,18 @@ from scipy.io import savemat
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from _cli import CACHE, banner, parse  # noqa: E402
+from _cli import CACHE, banner, gate_axis, parse  # noqa: E402
 from abc_ll import bands as bandmod, dos as dosmod, matio, models  # noqa: E402
 
 MODEL, P = parse()
 NLAYERS = P.n_layers
 
 NDU = int(os.environ.get("NDU", 41))
-DU_MAX = float(os.environ.get("DU_MAX", 0.20))
-#: Gate-axis refinement, matching scripts/export_for_matlab.py.  Keep these
-#: equal to the levels file's NDU and DU_REFINE_LEV: plot_abc_slider.m
-#: compares the two dU axes at 1e-9 and refuses to run if they differ.
-DU_FINE = float(os.environ.get("DU_FINE", 0.0714))
+#: Gate and gate axis, from the same helper the levels file uses, so the two
+#: dU grids are identical by construction: plot_abc_slider.m compares them
+#: at 1e-9 and refuses to run if they differ.  Keep NDU and DU_REFINE_LEV
+#: equal to the levels file's too.
+GATE, DU_MAX, DU_FINE = gate_axis(NLAYERS)
 DU_REFINE = int(os.environ.get("DU_REFINE_LEV", 1))
 E_WIN = float(os.environ.get("E_WIN", 0.16))      # eV, matches the LL window
 NE = int(os.environ.get("NE", 1281))              # 0.25 meV bins over +-160
@@ -104,7 +104,7 @@ if __name__ == "__main__":
         cnp[i] = dosmod.cnp_energy(float(u), P, model=MODEL)
     print(f"  {time.perf_counter()-t0:.0f} s")
 
-    gate = dosmod.moire_gate(n_layers=NLAYERS)
+    gate = GATE
     out = {
         "model": MODEL,
         "n_layers": NLAYERS,

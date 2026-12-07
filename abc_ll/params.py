@@ -49,6 +49,12 @@ HBAR_SI = 1.054571817e-34       # hbar  [J s]
 E_CHARGE = 1.602176634e-19      # e     [C]
 H_PLANCK_SI = 6.62607015e-34    # h     [J s]
 PHI0 = H_PLANCK_SI / E_CHARGE   # flux quantum h/e [Wb]
+EPS0 = 8.8541878128e-12         # eps_0 [C/(V m)]
+
+#: Interlayer spacing of graphite, metres.  An `N`-layer stack is `(N-1)`
+#: of these thick, which is what turns a displacement field into a
+#: potential difference -- see `dos.backgate`.
+D_INTERLAYER = 6.71e-10
 
 #: magnetic length at B = 1 T, in metres:  l_B = LB_1T / sqrt(B[T])
 LB_1T = np.sqrt(HBAR_SI / E_CHARGE)     # 25.6556 nm

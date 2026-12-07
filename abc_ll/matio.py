@@ -105,7 +105,13 @@ def gate_struct(gate) -> dict:
         "n_max_cm2": gate.n_max / 1e4,
         "label": gate.label,
         "note": ("Single back gate: n = kappa * dU, so density and "
-                 "displacement field are locked. dU < 0 is the hole side."),
+                 "displacement field are locked. dU < 0 is the hole side. "
+                 "Densities are absolute (m^-2); filling is NOT recorded "
+                 "because it needs a moire cell area, which depends on the "
+                 "twist angle and is not comparable between samples. "
+                 "When the label names a capacitance C, that C is a generic "
+                 "value and must be determined for each device -- every "
+                 "density here scales with it."),
     }
 
 

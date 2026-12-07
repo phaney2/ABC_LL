@@ -65,9 +65,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from _cli import CACHE, parse  # noqa: E402
+from _cli import CACHE, gate_axis, parse  # noqa: E402
 from abc_ll import matio, semiclassical as sc  # noqa: E402
-from abc_ll.dos import moire_gate  # noqa: E402
 
 MODEL, P = parse()
 NLAYERS = P.n_layers
@@ -78,7 +77,9 @@ os.environ["MODEL"] = MODEL
 os.environ["NLAYERS"] = str(NLAYERS)
 
 NDU = int(os.environ.get("NDU", 41))
-DU_MAX = float(os.environ.get("DU_MAX", 0.20))
+#: Gate and dU range from the back-gate capacitance, so this exporter
+#: covers the same physical range as the Landau-level ones.
+GATE, DU_MAX, _DU_FINE = gate_axis(NLAYERS)
 BMIN = float(os.environ.get("BMIN", 1.0))
 BMAX = float(os.environ.get("BMAX", 12.0))
 NB = int(os.environ.get("NB", 45))
@@ -293,7 +294,7 @@ def main():
               "grid cannot see; _SB degenerates to _S and must not be read as "
               "Berry-corrected")
 
-    gate = moire_gate(n_layers=NLAYERS)
+    gate = GATE
     out.update({
         "model": MODEL,
         "n_layers": NLAYERS,

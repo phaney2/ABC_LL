@@ -38,7 +38,7 @@ scripts/              exporters and diagnostics; _cli.py parses
 scripts/trilayer_only/  superseded / not layer-aware -- see its README
 matlab/               the four live plotting tools, base MATLAB
 matlab/trilayer_only/   not layer-aware -- see its README
-tests/                201 tests -- run these first
+tests/                206 tests -- run these first
 figures/              generated output
 data/                 generated .mat exports
 ```
@@ -62,7 +62,8 @@ python3 -m pip install numpy scipy matplotlib
 on `sys.path` themselves, so they run from any working directory.
 `data/` and `figures/` are created on demand.
 
-Start with the tests (about 7 minutes):
+Start with the tests (about 4.5 minutes, or 1 minute without the
+semiclassical engine -- see [Status](#status)):
 
 ```
 python3 -m pytest tests -q
@@ -114,7 +115,7 @@ overwrites them, since the filename does not record the grid.
 
 ## Status
 
-Working and tested: 201 tests, in four files.
+Working and tested: 206 tests, in four files.
 
 * `tests/test_validation.py` -- the physics, at the default trilayer.
 * `tests/test_regression_n3.py` -- asserts, with `atol = 0`, that making
@@ -129,9 +130,9 @@ Working and tested: 201 tests, in four files.
 * `tests/test_semiclassical.py` -- the Onsager route, including the two
   settled conventions (`Bmultiplier = 1`, `vol_M`).
 
-**`201 passed` is the number with the semiclassical engine present.
-Without it you get `195 passed, 6 skipped`, in about a minute instead of
-four, and that is correct, not a failure.**  The engine is an external
+**`206 passed` (about 4.5 minutes) is the number with the semiclassical
+engine present.  Without it you get `200 passed, 6 skipped`, in about a
+minute, and that is correct, not a failure.**  The engine is an external
 tree (see [Semiclassical Onsager fan](#semiclassical-onsager-fan)); nothing
 in this repository ships it, `abc_ll/semiclassical.py` looks for it at
 `ABC_SEMICLASSICAL_DIR`, and the six tests that need it skip with a
@@ -227,6 +228,8 @@ Everything below derives from `n_layers`; none of it is a setting of its own.
 | first Landau gap | `nu = +-2N`, then steps of 4 |
 | truncation artefacts | exactly `N` per valley (measured, see below) |
 | gate lever arm | `kappa(N) = kappa(3) * 2/(N-1)` |
+| accessible `dU` | `dU_max(N) = D * (N-1) * d0`, so 0.199 eV at N=3, 0.498 eV at N=6 |
+| accessible density | `C * V_max` -- **independent of N** |
 
 **The filling sequence is the one that bites.**  A trilayer gaps at
 `nu = +-6, 10, 14, ...`; six layers gap at `+-12, 16, 20, ...`.  Nothing
@@ -234,14 +237,18 @@ errors if you draw the trilayer lines on a six-layer map -- it just looks
 slightly off.  `matlab/abc_nu_lines.m` computes them, and the `.mat`
 `readme` field spells the rule out.
 
-**The gate lever arm scales.**  A single gate induces `n = eps eps0 E / e`,
-and the potential it drops across the stack is `dU = e E d0 (N-1)` -- over
-`N-1` interlayer gaps.  So at fixed `dU` the internal field, and therefore
-the density, goes as `1/(N-1)`.  Anchored on the trilayer calibration (4
-states per 9.45 nm moire cell at `dU = 200 meV`), a six-layer stack reaches
-only **1.6 states per moire cell at `dU = 200 meV`**, and needs 500 meV to
-reach 4.  If your sample's lever arm is known independently, build the
-`GateModel` with `from_density_at` instead.
+**The gate lever arm scales, and so does the dU range.**  A single gate
+induces `n = eps eps0 E / e`, and the potential it drops across the stack
+is `dU = e E d0 (N-1)` -- over `N-1` interlayer gaps.  At fixed `dU` the
+internal field, and so the density, goes as `1/(N-1)`.  Read the other way
+round, which is the useful direction: the gate reaches the *same density*
+at every layer count, and a thicker stack converts that into a *larger*
+`dU` -- 0.199 eV at N = 3, 0.498 eV at N = 6.
+
+That is why the `dU` axis of an export is no longer a constant.  Running
+six layers over the trilayer's 0.2 eV would cover 40% of the accessible
+range, silently.  See [What comes from the
+experiment](#what-comes-from-the-experiment).
 
 **gamma2 stops mattering the way it does at N = 3.**  `gamma2` couples
 `A(i)` to `B(i+2)`.  At `N = 3` that single bond *is* the pair of
@@ -411,27 +418,72 @@ sit at finite `k` (Mexican hat), the valence one much more so (`hat_v` up to
 minimal two-band model has **no hat at all**: `sqrt((dU/2)^2 + c^2 k^6)` is
 monotonic.  The hat needs either the `k`-dependent diagonal or `gamma2`.
 
+## What comes from the experiment
+
+Three numbers set the whole gate axis.  They live in `abc_ll/dos.py` and
+everything else is derived:
+
+| | default | what it is |
+|---|---|---|
+| `BACKGATE_C` | `6.15e15 m^-2 V^-1` | back-gate capacitance, as induced density per volt |
+| `BACKGATE_VMAX` | `8 V` | largest gate voltage the measurement reaches |
+| `EPS_GRAPHITE` | `3.0` | permittivity of the stack, for density -> field only |
+
+**`BACKGATE_C` is a generic value, not a measurement of any particular
+device.**  It depends on the oxide thickness and dielectric constant and
+has to be determined independently for each sample.  It is the first thing
+to change when moving to a real device; every number below scales with it.
+
+`dos.backgate(n_layers=...)` turns those into a `GateModel`, by the short
+electrostatic chain
+
+```
+n   = C * V                  density, from Q = CV
+rho = e * n                  sheet charge
+D   = rho / (2 eps_r eps0)   displacement field
+dU  = D * (N-1) * d0         potential across the stack, d0 = 6.71 A
+```
+
+Two consequences, and they are the reason this is worth writing down:
+
+**The accessible density does not depend on the layer count.**  It is
+`C*V = 4.92e12 cm^-2` at 8 V, whatever the stack is -- the gate fixes it
+and nothing about the sample enters.
+
+**The accessible `dU` does**, because the same field is dropped across
+`N-1` gaps:
+
+| | `dU_max` | `kappa` |
+|---|---|---|
+| N = 3 | 0.199 eV | `2.47e17 m^-2 eV^-1` |
+| N = 4 | 0.299 eV | `1.65e17` |
+| N = 6 | **0.498 eV** | `9.89e16` |
+
+So a six-layer export must run out to ~0.5 eV to cover what the gate
+reaches.  The exporters now take their `dU` range from the gate
+(`_cli.gate_axis`) rather than a hardcoded 0.2 eV, which at six layers
+would have covered only 40% of the accessible range at the same density.
+`DU_MAX` overrides it.
+
+**Densities, not fillings.**  Filling divides by a moire cell area that
+depends on the twist angle, so it is not comparable between samples; the
+absolute density is what the gate fixes and what transfers.  Exports carry
+`n_m2` and `n_cm2`, and filling can be recovered afterwards for a known
+cell area.
+
+The older filling-anchored constructor `dos.moire_gate` is still there --
+ABC/hBN at 9.45 nm, four states per 77.34 nm^2 cell at `dU = 0.2 eV`,
+`kappa = 2.586e17`.  It is kept because the trilayer regression baseline is
+locked to it, and because the **two independent calibrations agree to
+4.4%**, which is a real cross-check: one counts moire superlattice states,
+the other measures a capacitance, and they know nothing about each other.
+
 ## The DOS stage
 
-**Gate calibration.** ABC trilayer aligned to hBN, moire wavelength 9.45 nm
-(cell area 77.34 nm^2).  "Filling 4" -- four states, spin x valley, per moire
-cell -- is `5.172e12 cm^-2`, reached at `dU = 0.2 eV`.  A single back gate
-locks density to displacement field, `n = kappa * dU` with
-`kappa = 2.586e17 m^-2 eV^-1`.
-
-That calibration is self-consistent: unscreened single-gate electrostatics
-for a 0.2 eV drop across the trilayer gives `4.9e12 cm^-2` at
-`eps_graphite = 3`, within 5% of the moire-counting value.
-
-**That anchor is a trilayer number and it scales with the layer count** --
-`kappa(N) = kappa(3) * 2/(N-1)`, because the same `dU` is spread over
-`N-1` interlayer gaps and so is a weaker internal field.  See
-[Layer count](#layer-count).  `dos.moire_gate(n_layers=...)` applies it;
-the exporters pass it automatically.
-
-At filling 4 the Landau filling factor is `nu = 14.3` at 15 T, rising to 214
-at 1 T.  Since `n ~ dU`, lines of constant `nu` are **straight lines through
-the origin** of the (B, dU) plane -- the classic single-gate fan.
+At the full gate range the Landau filling factor is `nu = 13.6` at 15 T,
+rising to 204 at 1 T.  Since `n ~ dU`, lines of constant `nu` are
+**straight lines through the origin** of the (B, dU) plane -- the classic
+single-gate fan.
 
 `E_F` reaches only 111 meV at `dU = 0.2 eV`, just 26 meV above the conduction
 edge: the Mexican hat packs the carriers near the band edge.  That is what

@@ -31,7 +31,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from .params import ABCParams, nphi
+from .params import ABCParams, D_INTERLAYER, E_CHARGE, EPS0, nphi
 
 # ------------------------------------------------------------- lineshapes
 def _lorentzian(x, gamma):
@@ -301,6 +301,87 @@ def moire_gate(n_per_cell=4.0, du_max=0.2, lam=MOIRE_LAMBDA,
         label=f"{n_per_cell*scale:g} states per {lam*1e9:.2f} nm moire cell "
               f"at dU = {du_max} eV ({n} layers; trilayer anchor "
               f"{n_per_cell:g}, scaled by 2/(N-1))")
+
+
+# ------------------------------------------------- back-gate calibration
+#: Back-gate capacitance, as induced carrier density per volt [m^-2 V^-1].
+#:
+#: **This is a generic value, not a measurement of any particular sample.**
+#: It has to be determined independently for each device -- it depends on
+#: the oxide thickness and dielectric constant, neither of which is
+#: universal.  Everything downstream (the accessible density, the
+#: displacement field, the dU range of every export) scales with it, so
+#: it is the first number to replace when moving to a real sample.
+BACKGATE_C = 6.15e15
+
+#: Largest back-gate voltage the measurement reaches [V].
+BACKGATE_VMAX = 8.0
+
+#: Relative permittivity of the graphene stack.  Only enters the
+#: density -> displacement-field conversion.
+EPS_GRAPHITE = 3.0
+
+
+def backgate(n_layers=GATE_ANCHOR_LAYERS, c_per_volt=BACKGATE_C,
+             v_max=BACKGATE_VMAX, eps_r=EPS_GRAPHITE, d0=D_INTERLAYER,
+             screening=1.0) -> GateModel:
+    """Single-back-gate lever arm, anchored on the measured capacitance.
+
+    This is the experiment-facing constructor and the one the exporters
+    use.  The chain is short and entirely electrostatic:
+
+        n     = C * V                    density, from Q = CV
+        rho   = e * n                    sheet charge
+        D     = rho / (2 eps_r eps0)     displacement field
+        dU    = D * (N-1) * d0           potential across the stack
+
+    Two things are worth reading off that.  **The accessible density does
+    not depend on the layer count** -- it is fixed by the gate, ``C*V``,
+    and nothing about the stack enters.  **The accessible dU does**, because
+    the same field is dropped across ``N-1`` interlayer gaps, so a thicker
+    stack reaches a larger potential difference at the same gate voltage.
+    The lever arm ``kappa = n/dU`` therefore carries the familiar
+    ``1/(N-1)``, and ``du_max`` grows as ``(N-1)``:
+
+        N = 3   dU_max = 0.199 eV      kappa = 2.47e17 m^-2 eV^-1
+        N = 6   dU_max = 0.497 eV      kappa = 9.89e16 m^-2 eV^-1
+
+    Running a six-layer stack over the trilayer's 0.2 eV therefore covers
+    only 40% of what the gate can reach, which is the trap this function
+    exists to remove -- `du_max` now follows the layer count instead of
+    being a hardcoded 0.2.
+
+    Densities, not fillings.  Filling is not comparable between samples:
+    it divides by a moire cell area that depends on the twist angle.  The
+    absolute density is what the gate fixes and what transfers, and
+    filling can always be recovered afterwards for a known cell area.
+    :func:`moire_gate` is the older filling-anchored constructor; it is
+    kept because the trilayer regression baseline is locked to it, and the
+    two agree to 4.4%, which is a genuine cross-check of two independent
+    calibrations rather than a coincidence.
+
+    ``screening`` divides ``du_max``: real screening means a smaller
+    internal potential difference at the same gate charge, hence a larger
+    ``kappa``.  It is a fudge, not a calculation -- see the README.
+    """
+    n = int(n_layers)
+    if n < 2:
+        raise ValueError(
+            "a single-gate dU axis needs at least two layers; n_layers="
+            f"{n_layers} has no interlayer potential difference")
+    if screening <= 0:
+        raise ValueError(f"screening must be positive, got {screening}")
+
+    n_max = c_per_volt * v_max                      # m^-2
+    field = E_CHARGE * n_max / (2.0 * eps_r * EPS0)  # V/m
+    du_max = field * (n - 1) * d0 / screening        # eV
+    return GateModel.from_density_at(
+        n_max, du_max=du_max,
+        label=(f"{n_max*1e-4:.3g} cm^-2 at {v_max:g} V "
+               f"(C = {c_per_volt:.3g} m^-2 V^-1, {n} layers, "
+               f"dU_max = {du_max*1e3:.0f} meV"
+               + (f", screening x{screening:g}" if screening != 1.0 else "")
+               + ")"))
 
 
 def du_grid(n_base, du_max=0.20, fine=0.0714, refine=4):

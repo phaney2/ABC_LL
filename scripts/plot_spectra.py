@@ -1,11 +1,12 @@
-"""Landau-level spectra for ABC trilayer graphene.
+"""Landau-level spectra for ABC (rhombohedral) multilayer graphene.
 
-Produces three figures in figures/:
-  ll_fan_vs_B.png        Landau fan vs B at three displacement fields
-  ll_vs_du.png           Landau levels vs displacement field at fixed B
-  model_comparison.png   the same fan under three levels of approximation
+Produces three figures in figures/, each tagged with the layer count:
+  ll_fan_vs_B_<N>L.png      Landau fan vs B at three displacement fields
+  ll_vs_du_<N>L.png         Landau levels vs displacement field at fixed B
+  model_comparison_<N>L.png the same fan under three levels of approximation
 
-Run:  python3 scripts/plot_spectra.py
+Run:  python3 scripts/plot_spectra.py            # trilayer
+      NLAYERS=6 python3 scripts/plot_spectra.py  # six layers
 """
 
 from __future__ import annotations
@@ -23,7 +24,11 @@ import numpy as np  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from abc_ll import landau, plotstyle  # noqa: E402
-from abc_ll.params import DEFAULT as P  # noqa: E402
+from abc_ll.params import DEFAULT  # noqa: E402
+
+NLAYERS = int(os.environ.get("NLAYERS", 3))
+P = DEFAULT.with_(n_layers=NLAYERS)
+TAG = f"_{NLAYERS}L"
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIGDIR = os.path.join(HERE, "figures")
@@ -64,7 +69,7 @@ def _draw_fan(ax, x, levels_by_x, color, label, lw=0.9, max_branches=44,
 
 
 # ------------------------------------------------------------ figure 1
-def fig_fan_vs_B(model="six_band", window=0.12, nB=260):
+def fig_fan_vs_B(model="full", window=0.12, nB=260):
     B = np.linspace(1.0, 14.0, nB)
     dus = (0.0, 0.10, 0.20)
 
@@ -90,12 +95,12 @@ def fig_fan_vs_B(model="six_band", window=0.12, nB=260):
         "ABC trilayer graphene Landau levels: a displacement field splits the "
         "zero-mode multiplet by valley",
         x=0.005, ha="left", fontsize=11, color=plotstyle.INK, weight="semibold")
-    fig.savefig(os.path.join(FIGDIR, "ll_fan_vs_B.png"), bbox_inches="tight")
+    fig.savefig(os.path.join(FIGDIR, f"ll_fan_vs_B{TAG}.png"), bbox_inches="tight")
     plt.close(fig)
 
 
 # ------------------------------------------------------------ figure 2
-def fig_vs_du(model="six_band", window=0.12, ndu=241, B_list=(2.0, 6.0, 12.0)):
+def fig_vs_du(model="full", window=0.12, ndu=241, B_list=(2.0, 6.0, 12.0)):
     du = np.linspace(0.0, 0.20, ndu)
     pts = [(b, d, xi) for b in B_list for xi in (+1, -1) for d in du]
     res = sweep(model, pts, window)
@@ -120,13 +125,13 @@ def fig_vs_du(model="six_band", window=0.12, ndu=241, B_list=(2.0, 6.0, 12.0)):
         "Landau levels vs displacement field: the gap grows strongly "
         "sublinearly, reaching only ~145 meV at $\\Delta U$ = 200 meV",
         x=0.005, ha="left", fontsize=11, color=plotstyle.INK, weight="semibold")
-    fig.savefig(os.path.join(FIGDIR, "ll_vs_du.png"), bbox_inches="tight")
+    fig.savefig(os.path.join(FIGDIR, f"ll_vs_du{TAG}.png"), bbox_inches="tight")
     plt.close(fig)
 
 
 # ------------------------------------------------------------ figure 3
 def fig_model_comparison(window=0.12, nB=200, du=0.10):
-    models = ("two_band_minimal", "two_band", "six_band")
+    models = ("two_band_minimal", "two_band", "full")
     names = ("two-band, minimal", "two-band, extended", "six-band (full)")
     B = np.linspace(1.0, 14.0, nB)
 
@@ -152,7 +157,7 @@ def fig_model_comparison(window=0.12, nB=200, du=0.10):
         "two-band models put the K' zero modes ~20 meV too low, overestimating "
         "the gap by 27%",
         x=0.005, ha="left", fontsize=11, color=plotstyle.INK, weight="semibold")
-    fig.savefig(os.path.join(FIGDIR, "model_comparison.png"), bbox_inches="tight")
+    fig.savefig(os.path.join(FIGDIR, f"model_comparison{TAG}.png"), bbox_inches="tight")
     plt.close(fig)
 
 

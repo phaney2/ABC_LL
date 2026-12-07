@@ -1,5 +1,18 @@
-"""Quantify the error of each approximation against the full six-band model,
-and time the solver.  Run:  python3 scripts/compare_models.py
+"""Quantify the error of each approximation against the full model, and
+time the solver.
+
+Run:  python3 scripts/compare_models.py            # trilayer
+      NLAYERS=6 python3 scripts/compare_models.py  # six layers
+
+All six models work at any N >= 2 (the extended `two_band` needs at least
+two layers).  Expect the extended model to look *relatively* worse at large
+N: its gamma3 correction is exact only at N = 2 and 3, so past that it
+beats the bare chiral model by ~10x rather than ~70x.  See
+`abc_ll/twoband.py`.
+
+**Slow at large N.**  The `two_band_folded` rows invert the dimer block
+densely, which is ``((2N-2) n_ll)^3``; at N = 6 and the default +-300 meV
+window that is minutes per point.  Narrow the window first.
 """
 
 from __future__ import annotations
@@ -13,7 +26,10 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from abc_ll import bands, landau  # noqa: E402
-from abc_ll.params import DEFAULT as P  # noqa: E402
+from abc_ll.params import DEFAULT  # noqa: E402
+
+NLAYERS = int(os.environ.get("NLAYERS", 3))
+P = DEFAULT.with_(n_layers=NLAYERS)
 
 MEV = 1e3
 
@@ -55,9 +71,9 @@ def zero_field_errors():
             th = np.linspace(0, 2 * np.pi, 13)[:-1]
             kx = np.outer(k, np.cos(th))
             ky = np.outer(k, np.sin(th))
-            ref = bands.low_energy_pair("six_band", kx, ky, du, P)
+            ref = bands.low_energy_pair("full", kx, ky, du, P)
             row = []
-            for m in ("two_band_minimal", "two_band", "six_band_minimal"):
+            for m in ("two_band_minimal", "two_band", "full_minimal"):
                 e = bands.low_energy_pair(m, kx, ky, du, P)
                 row.append(max(np.max(np.abs(ref[i] - e[i])) for i in (0, 1)) * MEV)
             print(f"{du:8.2f} {cut:9.2f} {row[0]:10.2f} meV {row[1]:10.2f} meV "
@@ -75,7 +91,7 @@ def gap_structure():
           f"{'hbar v k_c':>10} {'hbar v k_v':>10} | {'2b-min gap':>10} "
           f"{'2b-ext gap':>10}")
     for du in (0.0, 0.02, 0.05, 0.10, 0.15, 0.20):
-        s = band_edges(du, "six_band")
+        s = band_edges(du, "full")
         m = band_edges(du, "two_band_minimal")
         x = band_edges(du, "two_band")
         print(f"{du:6.2f} | {(s['ec']-s['ev'])*MEV:10.2f}    "
@@ -118,10 +134,10 @@ def landau_error_decomposition(window=0.3, k_edge=6):
     print(f"  max |dE| over the {k_edge} lowest conduction + {k_edge} highest")
     print("  valence levels, both valleys.  Columns isolate the three sources:")
     print("    (a) ladder substitution : two_band_minimal vs two_band_folded_minimal")
-    print("    (b) two-band truncation : two_band_folded_minimal vs six_band_minimal")
-    print("    (c) remote hoppings     : six_band_minimal        vs six_band")
-    print("    total                   : two_band                vs six_band")
-    print("  'E1' is the energy of the lowest conduction level in the six-band"
+    print("    (b) two-band truncation : two_band_folded_minimal vs full_minimal")
+    print("    (c) remote hoppings     : full_minimal            vs full")
+    print("    total                   : two_band                vs full")
+    print("  'E1' is the energy of the lowest conduction level in the full"
           " model.")
     print("=" * 78)
     print(f"{'B':>5} {'du':>6} {'E1':>8} | {'(a) ladder':>11} {'(b) 2-band':>11} "
@@ -130,13 +146,13 @@ def landau_error_decomposition(window=0.3, k_edge=6):
         for du in (0.0, 0.10, 0.20):
             s = {m: _levels(m, B, du, window) for m in
                  ("two_band_minimal", "two_band", "two_band_folded_minimal",
-                  "six_band_minimal", "six_band")}
-            up = s["six_band"][s["six_band"] > 0]
+                  "full_minimal", "full")}
+            up = s["full"][s["full"] > 0]
             e1 = up[0] * MEV if up.size else np.nan
             a = _edge_err(s["two_band_folded_minimal"], s["two_band_minimal"], k_edge)
-            b = _edge_err(s["six_band_minimal"], s["two_band_folded_minimal"], k_edge)
-            c = _edge_err(s["six_band"], s["six_band_minimal"], k_edge)
-            tot = _edge_err(s["six_band"], s["two_band"], k_edge)
+            b = _edge_err(s["full_minimal"], s["two_band_folded_minimal"], k_edge)
+            c = _edge_err(s["full"], s["full_minimal"], k_edge)
+            tot = _edge_err(s["full"], s["two_band"], k_edge)
             scale = float(P.omega(B)) ** 2 / P.gamma1 * MEV
             print(f"{B:5.1f} {du:6.2f} {e1:7.1f}  | {a:8.2f}    {b:8.2f}    "
                   f"{c:8.2f}    | {tot:7.2f}  {scale:10.1f}")
@@ -156,7 +172,7 @@ def timing():
             for _ in range(reps):
                 lv = landau.solve_levels(model, B, 0.1, P, n_ll=n, window=0.3)
             dt = (time.perf_counter() - t0) / reps
-            dim = landau.NBANDS[model] * n
+            dim = landau.n_bands(model, P.n_layers) * n
             print(f"  {model:18s} B={B:5.1f} T  n_ll={n:5d} (dim {dim:5d})  "
                   f"{dt*1e3:8.1f} ms  -> {len(lv):4d} levels")
     print()

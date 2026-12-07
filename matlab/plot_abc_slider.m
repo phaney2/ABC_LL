@@ -1,6 +1,6 @@
 %PLOT_ABC_SLIDER  Landau fan DOS(E, B) with a slider over displacement field.
 %
-%   Full six-band ABC trilayer. Energy on Y, magnetic field on X, and a
+%   Full 2N x 2N ABC multilayer. Energy on Y, magnetic field on X, and a
 %   slider that steps the interlayer potential dU through the values in the
 %   data file. The title reports the gate voltage and the gate filling that
 %   go with the current dU.
@@ -19,6 +19,14 @@ close all;
 
 MODELS     = {'6band', '6band_minimal', '2band'};  % toggle cycles these
 model      = '6band';       % which one to start on
+                            % ('6band' is the historical name for the full
+                            % 2N x 2N model; at nlayers = 6 it is 12x12)
+
+nlayers    = 3;             % layers in the stack. Picks the data files and
+                            % the top-layer index. Both files must exist at
+                            % this layer count:
+                            %   python3 scripts/export_for_matlab.py full 6
+                            %   python3 scripts/export_zerofield.py full 6
 
 GAMMA0     = 2.0e-4;        % broadening at 1 T, in eV
 SCALING    = 'sqrtB';       % 'sqrtB' -> gamma = GAMMA0*sqrt(B) | 'const'
@@ -47,7 +55,10 @@ GATE_EPS   = 3.9;           % relative permittivity
 %
 % This rescales ONLY the reported Vg, filling and density -- the Hamiltonian
 % is driven by dU directly, so no spectrum changes, just its gate label.
-SCREENING  = 3.5;
+% There is a box for it on the figure, so this is only the starting value;
+% changing it rewrites the title and nothing else, which is why it does not
+% trigger a redraw.
+SCREENING  = 1;
 
 % ======================================================================
 
@@ -60,8 +71,10 @@ here = fileparts(mfilename('fullpath'));
 % beyond it, drifting the two diagonals apart by ~4 meV per index and
 % thinning the fan by ~40%. Measured in 70-120 meV at 12 T, dU = 150 meV:
 % Onsager predicts 7.2 levels, minimal gives 7, extended gives 4.
-tags = struct('x6band','six_band','x6band_minimal','six_band_minimal', ...
+tags = struct('x6band','full','x6band_minimal','full_minimal', ...
               'x2band','two_band_minimal');
+
+TOP = nlayers;              % layer_weight index of the top layer (+dU/2)
 
 % Load every model up front, so the toggle is instant and a missing file is
 % reported now rather than halfway through a session.
@@ -70,18 +83,8 @@ DAT = struct('name', MODELS, 'tag', [], 'S', [], 'Z', []);
 for q = 1:nM
     tg = tags.(['x' MODELS{q}]);
     DAT(q).tag = tg;
-    fl = fullfile(here, '..', 'data', ['levels_' tg '.mat']);
-    fz = fullfile(here, '..', 'data', ['zerofield_' tg '.mat']);
-    if ~isfile(fl)
-        error('abc:nodata', ['%s not found.\nGenerate it with:\n' ...
-            '    python3 scripts/export_for_matlab.py %s'], fl, tg);
-    end
-    if ~isfile(fz)
-        error('abc:nozf', ['%s not found.\nGenerate it with:\n' ...
-            '    python3 scripts/export_zerofield.py %s'], fz, tg);
-    end
-    DAT(q).S = load(fl);
-    DAT(q).Z = load(fz);
+    DAT(q).S = abc_datafile('levels',    tg, nlayers);
+    DAT(q).Z = abc_datafile('zerofield', tg, nlayers);
 end
 
 % Every model must share one dU grid, otherwise the slider index means
@@ -118,17 +121,9 @@ nDU  = numel(du);
 [~, i0] = min(abs(du));              % start at dU = 0
 
 % density -> gate voltage. C = eps0*eps_r/d, and V = e*n/C.
-if isfield(S, 'n_m2')
-    n_m2 = SCREENING * S.n_m2(:);
-else
-    warning('abc:nogate', ['this file predates the gate export, so Vg and ' ...
-        'filling are unavailable; regenerate it to get them']);
-    n_m2 = nan(nDU, 1);
-end
 Cgeo = EPS0*GATE_EPS/GATE_D;
-Vg   = QE * n_m2 / Cgeo;
-if isfield(S, 'filling_moire'), fill = SCREENING * S.filling_moire(:);
-else,                           fill = nan(nDU, 1); end
+n_m2 = []; Vg = []; fill = [];
+gate_labels(true);          % warn once if the file predates the gate export
 
 fprintf('%s,  %d dU values from %.0f to %.0f meV\n', ...
         S.model, nDU, du(1)*1e3, du(end)*1e3);
@@ -194,9 +189,10 @@ sld = uicontrol(fig, 'Style', 'slider', 'Units', 'normalized', ...
     'Min', 1, 'Max', nDU, 'Value', i0, ...
     'SliderStep', [1/(nDU-1), max(2/(nDU-1), 0.1)]);
 uicontrol(fig, 'Style', 'text', 'Units', 'normalized', ...
-    'Position', [0.10 0.012 0.52 0.03], 'BackgroundColor', 'w', ...
+    'Position', [0.10 0.012 0.29 0.03], 'BackgroundColor', 'w', ...
+    'HorizontalAlignment', 'left', ...
     ... % a uicontrol String is literal -- no TeX, so spell the symbol out
-    'String', 'interlayer potential  dU   (drag, or click the trough)');
+    'String', 'interlayer potential  dU   (drag the slider)');
 
 % Model toggle. Both datasets are already in memory, so switching is just a
 % redraw -- the slider position, and so the physical dU, is preserved.
@@ -207,6 +203,17 @@ pop = uicontrol(fig, 'Style', 'popupmenu', 'Units', 'normalized', ...
     'Position', [0.73 0.012 0.16 0.03], ...
     'String', MODELS, 'Value', iM, ...
     'Callback', @(src,~) switchmodel(src.Value));
+
+% Screening. Label-only, so unlike the slider and the toggle this does not
+% rebuild the DOS -- it just recomputes Vg, filling and density and rewrites
+% the title.
+uicontrol(fig, 'Style', 'text', 'Units', 'normalized', ...
+    'Position', [0.405 0.010 0.075 0.028], 'BackgroundColor', 'w', ...
+    'HorizontalAlignment', 'right', 'String', 'screening:');
+edScr = uicontrol(fig, 'Style', 'edit', 'Units', 'normalized', ...
+    'Position', [0.487 0.012 0.055 0.032], 'BackgroundColor', 'w', ...
+    'String', num2str(SCREENING, '%.3g'));
+set(edScr, 'Callback', @(src,~) on_screening(src));
 
 % redraw on release and during drag
 sld.Callback = @(src,~) redraw(round(src.Value));
@@ -224,23 +231,49 @@ redraw(i0);
         B    = Ball(kb);
         set(im, 'XData', B);
         set([ax(1) ax(2)], 'XLim', [min(B) max(B)]);
-        if isfield(S, 'n_m2'), n_m2 = SCREENING * S.n_m2(:);
-        else,                  n_m2 = nan(nDU,1); end
+        gate_labels(false);
+        redraw(round(sld.Value));
+    end
+
+    function gate_labels(warn_missing)
+        % Vg, filling and density for the current model and SCREENING.
+        % Label-only: the Hamiltonian is driven by dU, so none of this
+        % touches the spectrum.  Re-run whenever either input changes.
+        if isfield(S, 'n_m2')
+            n_m2 = SCREENING * S.n_m2(:);
+        else
+            if warn_missing
+                warning('abc:nogate', ['this file predates the gate ' ...
+                    'export, so Vg and filling are unavailable; ' ...
+                    'regenerate it to get them']);
+            end
+            n_m2 = nan(nDU, 1);
+        end
         Vg = QE * n_m2 / Cgeo;
         if isfield(S, 'filling_moire'), fill = SCREENING * S.filling_moire(:);
-        else,                           fill = nan(nDU,1); end
-        redraw(round(sld.Value));
+        else,                           fill = nan(nDU, 1); end
+    end
+
+    function on_screening(src)
+        v = str2double(get(src, 'String'));
+        if ~isfinite(v) || v <= 0
+            set(src, 'String', num2str(SCREENING, '%.3g'));
+            return;
+        end
+        SCREENING = v;
+        gate_labels(false);
+        set_title(round(sld.Value));    % no redraw: the maps do not move
     end
 
     function redraw(k)
         k = max(1, min(nDU, k));
         D    = zeros(N_E, numel(B));    % total
-        Dtop = zeros(N_E, numel(B));    % projected onto layer 3 (top)
+        Dtop = zeros(N_E, numel(B));    % projected onto the top layer
         for a = 1:numel(B)
             i  = kb(a);
             n  = S.n_levels(i, k);
             lv = reshape(S.energy_eV(i, k, 1:n), 1, []);
-            w3 = reshape(S.layer_weight(i, k, 1:n, 3), [], 1);
+            w3 = reshape(S.layer_weight(i, k, 1:n, TOP), [], 1);
             switch lower(SCALING)
                 case 'sqrtb', g = GAMMA0*sqrt(B(a));
                 otherwise,    g = GAMMA0;
@@ -283,12 +316,17 @@ redraw(i0);
         set(cnpZ, 'Value', Z.cnp_meV(k));
         zmax = max(Z.dos_cm2_eV(k, :));
         if zmax > 0, xlim(axZ, [0 1.05*zmax]); end
+        set_title(k);
+        drawnow limitrate;
+    end
+
+    function set_title(k)
+        k = max(1, min(nDU, k));
         title(tl, sprintf(['%s:  \\DeltaU = %.1f meV,   V_g = %.1f V,   ' ...
             'filling = %.2f / cell   (n = %.3g cm^{-2})\n' ...
-            '\\gamma = %.2f meV%s, %s.   lever arm \\times%.2g for screening'], ...
+            '\\gamma = %.2f meV%s, %s.   lever arm \\times%.3g for screening'], ...
             strrep(MODELS{iM},'_','\_'), du(k)*1e3, Vg(k), fill(k), n_m2(k)/1e4, ...
             GAMMA0*1e3, tex_scaling(SCALING), LINESHAPE, SCREENING));
-        drawnow limitrate;
     end
 end
 

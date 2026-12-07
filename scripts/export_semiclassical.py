@@ -1,4 +1,4 @@
-"""Semiclassical Onsager Landau-level fan for ABC trilayer graphene.
+"""Semiclassical Onsager Landau-level fan for ABC multilayer graphene.
 
 Feeds an ABC band structure to the orbit-area / Onsager-quantization engine in
 `hofstadter/source_code/semiclassical`, which is otherwise driven by a moire
@@ -42,7 +42,14 @@ Every dU is still computed, but `flux_converged` flags the ones where the
 enclosed flux has not saturated near its topological value, and those should not
 be read as Berry-corrected.
 
-Run:  python3 scripts/export_semiclassical.py six_band
+Run:  python3 scripts/export_semiclassical.py full
+      python3 scripts/export_semiclassical.py full 6
+
+**The conduction-band problem is unresolved at every layer count.**  Making
+this exporter layer-aware did not touch `bc_sign()` or anything else in
+`NOTES_semiclassical_sign.md`; it matches the exact levels well on the
+valence side and poorly on the conduction side, now for N layers instead of
+three.  Trust `two_band_minimal` and the valence side only.
 """
 
 from __future__ import annotations
@@ -56,22 +63,19 @@ from scipy.io import savemat
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from _cli import CACHE, parse  # noqa: E402
 from abc_ll import matio, semiclassical as sc  # noqa: E402
 from abc_ll.dos import moire_gate  # noqa: E402
-from abc_ll.params import DEFAULT as _P  # noqa: E402
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CACHE = os.path.join(HERE, "data")
-
-_ALIAS = {"6band": "six_band", "6band_minimal": "six_band_minimal",
-          "2band": "two_band_minimal", "2band_minimal": "two_band_minimal"}
-_arg = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("MODEL", "six_band")
-MODEL = _ALIAS.get(_arg, _arg)
+MODEL, P = parse()
+NLAYERS = P.n_layers
 # multiprocessing on Windows spawns rather than forks, and the child does not
-# inherit sys.argv -- it would silently fall back to the default model.  Put
-# the choice in the environment, which the child does inherit.
+# inherit sys.argv -- it would silently fall back to the defaults.  Put both
+# choices in the environment, which the child does inherit.
 os.environ["MODEL"] = MODEL
-P = _P.minimal() if MODEL.endswith("minimal") else _P
+os.environ["NLAYERS"] = str(NLAYERS)
 
 NDU = int(os.environ.get("NDU", 41))
 DU_MAX = float(os.environ.get("DU_MAX", 0.20))
@@ -289,9 +293,10 @@ def main():
               "grid cannot see; _SB degenerates to _S and must not be read as "
               "Berry-corrected")
 
-    gate = moire_gate()
+    gate = moire_gate(n_layers=NLAYERS)
     out.update({
         "model": MODEL,
+        "n_layers": NLAYERS,
         "dU_eV": du, "dU_meV": du * 1e3,
         "Blist": Blist, "nmax": NMAX,
         "onsager_Bmultiplier": BMULTIPLIER,
@@ -348,7 +353,8 @@ def main():
             "see flux_converged."),
     })
 
-    path = os.path.join(CACHE, f"semiclassical_{MODEL}.mat")
+    path = os.path.join(CACHE,
+                        matio.data_name("semiclassical", MODEL, NLAYERS))
     savemat(path, out, do_compression=True)
     print(f"  wrote {path}  ({len(all_keys)} fan arrays)")
 

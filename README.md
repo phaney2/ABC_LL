@@ -1,8 +1,27 @@
-# ABC trilayer graphene: Landau levels in a displacement field
+# ABC multilayer graphene: Landau levels in a displacement field
 
-Landau-level spectra and density of states for ABC (rhombohedral) trilayer
-graphene in a perpendicular magnetic field `B` and a vertical displacement
-field, at several controlled levels of approximation.
+Landau-level spectra and density of states for ABC (rhombohedral) graphene
+in a perpendicular magnetic field `B` and a vertical displacement field, at
+several controlled levels of approximation.
+
+**The number of layers is a free parameter.**  It lives on `ABCParams` as
+`n_layers` and defaults to 3:
+
+```python
+from abc_ll import DEFAULT, landau
+P6 = DEFAULT.with_(n_layers=6)
+lv = landau.solve_auto('full', 8.0, 0.1, P6, valley=+1, window=0.12)
+```
+
+and on the command line as a second argument or `NLAYERS`:
+
+```
+python3 scripts/export_for_matlab.py full 6
+```
+
+`n_layers = 1` is monolayer graphene and `n_layers = 2` is Bernal bilayer;
+both fall out of the same builders and are used as exact tests.  See
+[Layer count](#layer-count) for what changes with N.
 
 ```
 abc_ll/params.py      parameters, constants, unit helpers
@@ -10,89 +29,318 @@ abc_ll/landau.py      Landau-level Hamiltonians + banded eigensolver
 abc_ll/bands.py       zero-field band structures (validation + band edges)
 abc_ll/dos.py         broadening, filling, chemical potential, DOS,
                       layer projection, moire gate calibration
+abc_ll/models.py      model names, aliases, per-model layer bookkeeping
+abc_ll/twoband.py     the extended analytic two-band model
 abc_ll/plotstyle.py   plot style and continuous Landau-branch tracing
 abc_ll/matio.py       self-describing .mat export for MATLAB
-scripts/              compare_models.py, plot_spectra.py, dos_map.py,
-                      export_levels.py
-matlab/               MATLAB plotting scripts (base MATLAB, no toolboxes)
-tests/                31 validation tests -- run these first
+scripts/              exporters and diagnostics; _cli.py parses
+                      "<model> <nlayers>" for all of them
+scripts/trilayer_only/  superseded / not layer-aware -- see its README
+matlab/               the four live plotting tools, base MATLAB
+matlab/trilayer_only/   not layer-aware -- see its README
+tests/                201 tests -- run these first
 figures/              generated output
-data/                 cached (B, dU) maps and .mat exports
+data/                 generated .mat exports
 ```
 
-Run `python3 tests/test_validation.py`, then `scripts/compare_models.py`
-(model-error tables), `scripts/plot_spectra.py` (Landau fans) and
-`scripts/dos_map.py` (the DOS map; `NB=.. NU=..` set the grid, results are
-cached in `data/`) and `scripts/export_levels.py` (raw levels to .mat).
+Three more documents: [`CLAUDE.md`](CLAUDE.md) is the short working brief
+(conventions, traps, how to work on this); [`plotting_summary.md`](plotting_summary.md)
+covers the MATLAB side in detail; [`NOTES_semiclassical_sign.md`](NOTES_semiclassical_sign.md)
+records the one open issue.
+
+## Running it
+
+Python 3.13 with **numpy, scipy and matplotlib** -- nothing else, no
+packaging step:
+
+```
+python3 -m pip install numpy scipy matplotlib
+```
+
+`scipy` is not optional: `scipy.linalg.eig_banded` is the solver and
+`scipy.io` writes the exports.  Scripts and tests insert the repository root
+on `sys.path` themselves, so they run from any working directory.
+`data/` and `figures/` are created on demand.
+
+Start with the tests (about 7 minutes):
+
+```
+python3 -m pytest tests -q
+```
+
+Then, cheapest first:
+
+```
+python3 scripts/calibrate_truncation.py            # artefact counts vs N
+python3 scripts/time_one_point.py full 6           # cost, before a big grid
+python3 scripts/compare_models.py                  # model-error tables
+python3 scripts/plot_spectra.py                    # Landau fans -> figures/
+python3 scripts/export_for_matlab.py full 6        # levels + DOS map -> .mat
+python3 scripts/export_zerofield.py full 6         # companion zero-field file
+```
+
+The last two are the long ones -- see [Cost](#layer-count) and measure with
+`time_one_point.py` before committing to a grid.  `compare_models.py` is
+quick at `N = 3`, but its `two_band_folded` rows invert a dense block, so
+at `NLAYERS=6` it is minutes per point; it takes no window environment
+variable, so narrow the `window=0.3` default in
+`landau_error_decomposition` instead.
+
+### Settings
+
+Model and layer count are positional (`<model> <nlayers>`) or `MODEL` /
+`NLAYERS` in the environment, on every script.  Everything else is an
+environment variable; these are the ones worth knowing:
+
+| | |
+|---|---|
+| `BMIN`, `BMAX`, `NB`, `NB_MAP` | field axis.  **`BMIN` is the big cost lever** -- the low-field end dominates completely |
+| `NDU`, `NDU_MAP`, `DU_FINE`, `DU_REFINE` | gate axis, refined near neutrality |
+| `WINDOW` | retained energy window, eV.  The other big lever |
+| `GAMMA0`, `SCALING`, `LINESHAPE` | broadening for the DOS map (baked into that file, unlike the levels file) |
+| `SCREENING` | gate-axis fudge factor; tags the filename |
+| `SKIP_LEVELS`, `SKIP_MAP` | run half of `export_for_matlab.py` -- how to smoke-test it cheaply |
+
+Each script's docstring lists its own full set.  A fast end-to-end check of
+the six-layer pipeline -- tiny grid, high field, both products -- which
+writes real `.mat` files in well under a minute:
+
+```
+NB=4 NDU=3 NB_MAP=3 NDU_MAP=3 BMIN=8 python3 scripts/export_for_matlab.py full 6
+```
+
+Delete the two files it writes afterwards, or leave them: the real run
+overwrites them, since the filename does not record the grid.
 
 ## Status
 
-Working and tested: 33/33 in `tests/test_validation.py`.
+Working and tested: 201 tests, in four files.
 
-The export pipeline writes the charge-neutrality energy (`cnp_eV`) itself,
-so a run from a clean checkout needs no extra step:
-
-```
-python3 tests/test_validation.py      # 33 tests
-python3 scripts/compare_models.py     # model-error tables
-python3 scripts/plot_spectra.py       # Landau fans
-python3 scripts/dos_map.py            # DOS map + .mat   (~35 min, cached)
-python3 scripts/export_levels.py      # raw levels -> .mat (~40 min, cached)
-```
+* `tests/test_validation.py` -- the physics, at the default trilayer.
+* `tests/test_regression_n3.py` -- asserts, with `atol = 0`, that making
+  the layer count free changed **nothing** at `n_layers = 3`, against a
+  baseline frozen from the pre-generalisation code
+  (`tests/make_baseline.py`).  The extended `two_band` is deliberately
+  exempt; it was corrected, see [The extended two-band
+  model](#the-extended-two-band-model).
+* `tests/test_multilayer.py` -- the layer count itself: monolayer and
+  bilayer exactness, structure at N = 1, 2, 3, 4, 6, and the truncation
+  caps.
+* `tests/test_semiclassical.py` -- the Onsager route, including the two
+  settled conventions (`Bmultiplier = 1`, `vol_M`).
 
 `data/` and `figures/` are gitignored -- large (one export is 75 MB) and
-fully reproducible from the above.
-
-`scripts/add_cnp_to_mat.py` is a repair utility only.  It patches `cnp_eV`
-into `.mat` files produced *before* that fix; files written by the current
-code already carry it.
+fully reproducible.  The export pipeline writes the charge-neutrality
+energy (`cnp_eV`) itself, so a run from a clean checkout needs no extra
+step.
 
 ## Conventions
 
 * Energies in **eV**, lengths in **m**, densities in **m^-2**.
-* Sublattice basis `(A1, B1, A2, B2, A3, B3)`.  ABC stacking makes the dimer
-  pairs `(B1, A2)` and `(B2, A3)`, so the low-energy sites are `A1` and `B3`,
-  and `A1` sits directly below `B3` -- that pair carries `gamma2`.  (There is
-  no `gamma5` in ABC: no A-A pair is vertically aligned across layers 1 and 3.)
+* Sublattice basis `(A1, B1, A2, B2, ..., AN, BN)`, layer-major, A before B.
+  Rhombohedral stacking makes the dimer pairs `(B(i), A(i+1))`, so the
+  low-energy sites are the chain ends `A1` and `BN`, and `A(i)` sits
+  directly below `B(i+2)` -- those pairs carry `gamma2`.
 * Valley `xi = +1` is K, `-1` is K'; `pi = xi*pi_x + i*pi_y`.
-* Linear potential drop: `(u1, u2, u3) = (-dU/2, 0, +dU/2)`, with
-  `dU = u3 - u1` the total interlayer potential difference.
-* `E = 0` is charge neutrality, and `n` is measured from it.  The 12-fold
+* Linear potential drop: `u` evenly spaced from `-dU/2` to `+dU/2`, with
+  `dU = uN - u1` the total interlayer potential difference.  At `N = 3`
+  that is `(-dU/2, 0, +dU/2)`.
+* `E = 0` is charge neutrality, and `n` is measured from it.  The `4N`-fold
   zero-mode multiplet is therefore **half filled** at `n = 0`, spanning
-  `nu = -6 .. +6`.
+  `nu = -2N .. +2N`.
+
+Every matrix element comes from one place, `params.stack_couplings`, which
+both `bands` (zero field) and `landau` (finite field) read.  They differ
+only in whether `v*pi` is a complex number or a ladder matrix, so they
+cannot drift apart.
+
+### Not modelled
+
+For `N >= 4`, rhombohedral stacking repeats with period 3, so layer `i+3`
+sits directly above layer `i` and `A(i)/A(i+3)`, `B(i)/B(i+3)` are
+genuinely vertically aligned -- the graphite `gamma5`-like couplings.
+Standard rhombohedral continuum models drop them and so do we.  (At `N = 3`
+the question does not arise, which is why the old note here said there is
+"no `gamma5` in ABC".)
 
 ## The model hierarchy
 
 | key | what it is |
 |---|---|
-| `two_band_minimal` | cubic band touching `(v pi^dg)^3/gamma1^2` + rigid `+-dU/2`.  The textbook model. |
-| `two_band` | + gap renormalisation `-(u_i-u2) v^2 pi^dg pi/(2 gamma1^2)`, `gamma2/2`, and the gamma3 term `-(v v3/gamma1)(pi pi^dg + pi^dg pi)` |
-| `two_band_folded` | exact Loewdin folding of the six-band model onto (A1, B3) at `E=0` |
-| `six_band_minimal` | full 6x6, `gamma0` and `gamma1` only |
-| `six_band` | full 6x6, `gamma0..gamma4` and `delta` |
+| `two_band_minimal` | chiral band touching `(v pi^dg)^N/(-gamma1)^(N-1)` + rigid `+-dU/2`.  The textbook model. |
+| `two_band` | + the corrections of the same order; see [The extended two-band model](#the-extended-two-band-model) |
+| `two_band_folded` | exact Loewdin folding of the full model onto `(A1, BN)` at `E=0` |
+| `two_band_folded_minimal` | the same folding of `full_minimal` -- isolates the remote hoppings |
+| `full_minimal` | full `2N x 2N`, `gamma0` and `gamma1` only |
+| `full` | full `2N x 2N`, `gamma0..gamma4` and `delta` |
+
+`full` and `full_minimal` used to be called `six_band` and
+`six_band_minimal`, which stopped being true once the layer count was free.
+The old names are kept as input aliases, along with the short forms:
+
+| alias | resolves to |
+|---|---|
+| `six_band`, `6band` | `full` |
+| `six_band_minimal`, `6band_minimal` | `full_minimal` |
+| `2band`, `2band_minimal`, `chiral` | `two_band_minimal` |
+| `2band_folded` | `two_band_folded` |
+
+Note `2band` means the *minimal* two-band model, deliberately -- the
+extended one diverges in a field, see below.  `full` is what gets written
+into files.  `abc_ll.models.canonical()` does the resolution and is what
+every script and the MATLAB side agree on.
 
 `two_band_folded` exists to separate two error sources that are otherwise
 confounded: it is derived *after* minimal substitution, so comparing it to
 `two_band` isolates the cost of substituting `pi -> ladder` into a zero-field
-effective Hamiltonian, while comparing it to `six_band_minimal` isolates the
-cost of keeping only two bands.
+effective Hamiltonian, while comparing it to `full_minimal` isolates the
+cost of keeping only two bands.  It is also the *reference the analytic
+two-band terms were measured against* -- see below.
 
-A useful exact result falls out: **at `dU = 0` the analytic cubic model and
-the folded model are identical to machine precision.**  The 4x4 dimer block of
-the ABC chain has determinant `gamma1^4` with no momentum dependence, so the
-third-order Schrieffer-Wolff cubic term is exact rather than perturbative.
-The two diverge only once `dU != 0`, because the analytic model treats the
-layer potential only to second order.
+A useful exact result falls out, and it holds at every layer count: **at
+`dU = 0` the analytic chiral model and the folded model are identical to
+machine precision.**  The dimer block of the rhombohedral chain has a
+determinant with no momentum dependence, so the `N`-th order
+Schrieffer-Wolff chiral term is exact rather than perturbative.  The two
+diverge only once `dU != 0`.  Checked for `N = 2, 3, 4, 6` in
+`tests/test_multilayer.py`.
+
+## Layer count
+
+Everything below derives from `n_layers`; none of it is a setting of its own.
+
+| quantity | value |
+|---|---|
+| basis size (full model) | `2N` |
+| matrix bandwidth | `1*nb + (nb-1)` full, `N*nb + (nb-1)` chiral |
+| chiral dispersion | `k^N` |
+| zero-mode multiplet | `4N`-fold (`N` orbital x 2 spin x 2 valley) |
+| first Landau gap | `nu = +-2N`, then steps of 4 |
+| truncation artefacts | exactly `N` per valley (measured, see below) |
+| gate lever arm | `kappa(N) = kappa(3) * 2/(N-1)` |
+
+**The filling sequence is the one that bites.**  A trilayer gaps at
+`nu = +-6, 10, 14, ...`; six layers gap at `+-12, 16, 20, ...`.  Nothing
+errors if you draw the trilayer lines on a six-layer map -- it just looks
+slightly off.  `matlab/abc_nu_lines.m` computes them, and the `.mat`
+`readme` field spells the rule out.
+
+**The gate lever arm scales.**  A single gate induces `n = eps eps0 E / e`,
+and the potential it drops across the stack is `dU = e E d0 (N-1)` -- over
+`N-1` interlayer gaps.  So at fixed `dU` the internal field, and therefore
+the density, goes as `1/(N-1)`.  Anchored on the trilayer calibration (4
+states per 9.45 nm moire cell at `dU = 200 meV`), a six-layer stack reaches
+only **1.6 states per moire cell at `dU = 200 meV`**, and needs 500 meV to
+reach 4.  If your sample's lever arm is known independently, build the
+`GateModel` with `from_density_at` instead.
+
+**gamma2 stops mattering the way it does at N = 3.**  `gamma2` couples
+`A(i)` to `B(i+2)`.  At `N = 3` that single bond *is* the pair of
+low-energy sites, which is why gamma2 splits the cubic touching into
+separate Dirac points at the ~10 meV scale.  At `N > 3` it never connects
+`A1` to `BN` directly -- it reaches the low-energy pair only at order
+`(v pi^dg)^(N-3)` -- so the Dirac-splitting story is a trilayer story, not
+a rhombohedral-multilayer one.  Expect the low-energy structure near
+neutrality to look qualitatively different at six layers.
+
+**Cost.**  The matrix is `2N x 2N` per Landau index *and* the band flattens
+as `k^N`, so a fixed window holds more levels and the basis grows.  Measure
+before launching a grid:
+
+```
+python3 -u scripts/time_one_point.py full 6
+```
+
+Measured on a 28-core machine, `|E| < 160 meV`, `dU = 100 meV`:
+
+| | N = 3 | N = 6 |
+|---|---|---|
+| `n_ll` at 1 T | 549 | 493 |
+| levels in window at 1 T | 207 | 332 |
+| eigenvalue solve at 1 T | 0.4 s | 6.3 s |
+| eigenvector solve at 1 T | ~9 s | 111 s |
+| levels file, 160 x 21 | minutes | 0.3 h |
+| DOS map, 100 x 289, layer-resolved | ~0.5 h | 5.4 h |
+| same, from `B = 2 T` | | 1.2 h |
+| same, total DOS only (no layers) | | 0.8 h |
+
+The low-field end dominates completely.  Raising `BMIN` and dropping the
+layer resolution are the two cheap levers.
+
+### Truncation artefacts scale with N
+
+Cutting the ladder leaves the dimer chain with dangling links, which produce
+spurious near-zero states.  `scripts/calibrate_truncation.py` measures
+**exactly `N` per valley**, for every banded model and every layer count
+tried (N = 1, 2, 3, 4, 6), so `landau.drop_floor(N) = 2N` and
+`landau.artifact_cap(N) = 2N + 2` carry a factor-2 margin.  At `N = 3`
+those are 6 and 8, which is what the trilayer code used.
+
+The fast eigenvalue-only path stays restricted to `full`: the detector is
+blind for `two_band_minimal` at every N (its artefacts are exact zero
+modes) and undercounts for `full_minimal`.  That restriction was
+established on the trilayer; the calibration confirms it still holds at six
+layers, and `tests/test_multilayer.py` checks the fast path is exact there.
+
+## The extended two-band model
+
+`two_band` keeps the corrections of the same order as the features of
+interest below ~20 meV.  **The terms were measured, not hand-derived**:
+`scripts/extract_two_band.py` evaluates the exact Loewdin folding at B = 0,
+decomposes each entry into angular harmonics in the valley momentum, and
+fits each harmonic's radial dependence as a power of `|v pi|`.
+
+That mattered, because the hand-derived trilayer version this replaces was
+wrong.  It carried the layer-potential renormalisation as
+`-(u1-u2)|v pi|^2/(2 gamma1^2)` -- the wrong power of `k` and ~200x too
+large at `|v pi| = 0.08 eV` -- and omitted the dimer/`gamma4` shift
+entirely, a +2.0 meV error at the same momentum.
+
+| term | form | status |
+|---|---|---|
+| chiral | `(v pi^dg)^N / (-gamma1)^(N-1)` | exact |
+| layer potentials | `h11 = sum_m u[m] (&#124;v pi&#124;/gamma1)^(2m)`, `h22` the same with `u` reversed | exact to first order in `u`, **all** orders in `v pi`; verified to 1e-8 out to `&#124;v pi&#124; = 0.34 eV` for N = 2..8 |
+| dimer + gamma4 | `+(delta/gamma1^2 + 2 v4/gamma1) &#124;v pi&#124;^2` | N-independent; ~7% (a delta-gamma4-gamma3 cross term is not carried) |
+| gamma2 | `(N-2)(gamma2/2)(v pi^dg/(-gamma1))^(N-3)` | exact; one path per `A(i)-B(i+2)` bond |
+| gamma3 | `+v3 v pi` at N = 2; `-2(v3/gamma1)&#124;v pi&#124;^2` at N = 3; nothing beyond | exact where kept; the leading N >= 4 term is higher order and is not carried |
+
+The layer-potential series has a clean reading: the low-energy state on
+`A1` leaks onto layer `m+1` with amplitude `(v pi^dg/gamma1)^m`, so `A1`
+samples each layer's potential with weight `(|v pi|/gamma1)^(2m)`.  The gap
+between the chain ends is `(u[N-1] - u[0]) * (1 - (|v pi|/gamma1)^(2(N-1)))`,
+i.e. it closes as `|v pi| -> gamma1` -- that is the Mexican hat.  At
+`N = 3` the middle layer sits at `u = 0`, so the `m = 1` term vanishes and
+the leading correction is `m = 2`; that is why the trilayer looked like it
+had no second-order term to get right, and why getting it wrong went
+unnoticed.
+
+Measured improvement over the bare chiral model, worst relative error on
+the low-energy pair over a `|v pi| <= 50 meV` disc at `dU = 50 meV`: 93x at
+N = 2, 72x at N = 3, ~11x at N = 4, 5, 6.
+
+**It is still not usable in a field.**  Every term is a power of
+`(|v pi|/gamma1)^2` and `|v pi|^2 -> omega^2 n`, so any truncation diverges
+at high Landau index -- and the series now runs to `(|v pi|/gamma1)^(2N-2)`,
+so it is *worse* at larger N, not better.  `'2band'` maps to
+`two_band_minimal` throughout the pipeline.  In a field use
+`two_band_folded` (numerically exact) or `full`.
 
 ## Numerics
 
 Everything is built as an explicit matrix in a truncated oscillator basis via
 `a` and `a^dg`.  That is brute force, but it is cheap -- reordered to
-Landau-index-major the Hamiltonian is banded (bandwidth 11 for six-band,
-7 for two-band), so `scipy.linalg.eig_banded` with an energy-window selection
-is fast -- and it removes all per-sublattice Landau-index bookkeeping, which
-is what makes these calculations error-prone once `gamma2/gamma3/gamma4`
-(which shift the index by different amounts) are switched on.
+Landau-index-major the Hamiltonian is banded, so `scipy.linalg.eig_banded`
+with an energy-window selection is fast -- and it removes all per-sublattice
+Landau-index bookkeeping, which is what makes these calculations
+error-prone once `gamma2/gamma3/gamma4` (which shift the index by different
+amounts) are switched on.
+
+The bandwidth is `dn*nb + (nb-1)` with `dn = 1` for the full model (only
+`I`, `a`, `a^dg` appear) and `dn = N` for the chiral models (`(a^dg)^N`
+does).  At `N = 3` that is 11 and 7, as before; at `N = 6` it is 23 and 13.
+Too small a bandwidth would make `eig_banded` silently drop the elements
+outside the band, so `tests/test_multilayer.py` asserts directly that
+nothing lives beyond it, at every model and layer count.
 
 **Always use `landau.solve_auto`, not `solve_levels` with a hand-picked
 `n_ll`.**  A truncated `a a^dg` is wrong in its last entry, so states with
@@ -100,17 +348,21 @@ weight near the top of the basis are spurious and get filtered out.  If the
 basis is too small that filter starts eating *genuine* levels -- silently,
 and in a B-dependent way, which shifts every branch index after them and
 corrupts the filling, the DOS and the fan plots downstream.  This is a real
-trap here: the natural `E_n ~ omega^3 n^{3/2}/gamma1^2` estimate undercounts
-badly once `gamma2` is on, because `gamma2` splits the cubic touching into
-three Dirac cones whose small velocity packs many extra levels into the same
-window.  At `B = 1.5 T` the naive estimate lost ~45 of 103 real levels.
+trap here: the natural `E_n ~ omega^N n^{N/2}/gamma1^{N-1}` estimate
+undercounts badly at `N = 3` once `gamma2` is on, because `gamma2` splits
+the cubic touching into three Dirac cones whose small velocity packs many
+extra levels into the same window.  At `B = 1.5 T` the naive estimate lost
+~45 of 103 real levels.
 `solve_auto` grows the basis until the rejected-state count falls to its
 floor; `verify=True` additionally confirms against a doubled basis.
 
 ## What the models are worth
 
-From `scripts/compare_models.py`, errors in meV against the full six-band
-model, on the 6 lowest conduction and 6 highest valence levels:
+From `scripts/compare_models.py`, errors in meV against the full model, on
+the 6 lowest conduction and 6 highest valence levels.  **These numbers are
+for the trilayer**; rerun with `NLAYERS=6` for six layers, where the
+extended two-band row in particular gets relatively worse (its gamma3
+correction is exact only at N = 2 and 3):
 
 ```
     B     dU      E1 | (a) ladder (b) 2-band (c) remote |   total
@@ -131,9 +383,9 @@ model, on the 6 lowest conduction and 6 highest valence levels:
 At zero field the extended two-band model is worth having at low energy
 (0.97 meV vs 11.89 meV error below `hbar v k = 50 meV` at `dU = 0`), but by
 `hbar v k = 0.25 eV` both two-band models are 60-90 meV off and the minimal
-six-band model is the better approximation.
+full model is the better approximation.
 
-### Band-edge structure (six-band, zero field)
+### Band-edge structure (full model, zero field, trilayer)
 
 ```
     dU |  gap (meV)   hat_c    hat_v  | 2b-min gap
@@ -162,6 +414,12 @@ That calibration is self-consistent: unscreened single-gate electrostatics
 for a 0.2 eV drop across the trilayer gives `4.9e12 cm^-2` at
 `eps_graphite = 3`, within 5% of the moire-counting value.
 
+**That anchor is a trilayer number and it scales with the layer count** --
+`kappa(N) = kappa(3) * 2/(N-1)`, because the same `dU` is spread over
+`N-1` interlayer gaps and so is a weaker internal field.  See
+[Layer count](#layer-count).  `dos.moire_gate(n_layers=...)` applies it;
+the exporters pass it automatically.
+
 At filling 4 the Landau filling factor is `nu = 14.3` at 15 T, rising to 214
 at 1 T.  Since `n ~ dU`, lines of constant `nu` are **straight lines through
 the origin** of the (B, dU) plane -- the classic single-gate fan.
@@ -179,10 +437,17 @@ The Gaussian is window-independent to machine precision.  Both are
 implemented; `test_lorentzian_tails_do_not_converge` pins the difference.
 
 **Layer projection.**  `solve_auto(..., layers=True)` returns
-`Levels.layer_weight`, the `(n_levels, 3)` fraction of each level on layers
-1/2/3 (layer 3 = top, at `u3 = +dU/2`), and `dos.dos_layers` projects the DOS
-at `E_F` onto them.  This needs eigenvectors, which cost 5-20x more than
-eigenvalues alone -- the full 180x150 map goes from ~5 to ~25 minutes.
+`Levels.layer_weight`, the `(n_levels, N)` fraction of each level on each
+layer, ordered bottom first, so the last column is the top layer at
+`u = +dU/2`; `dos.dos_layers` projects the DOS at `E_F` onto them.  This
+needs eigenvectors, which cost 5-20x more than eigenvalues alone.  It is
+the single most expensive option in the pipeline -- at six layers it is the
+difference between a 0.8 h and a 5.4 h DOS map.
+
+The paragraphs below are **trilayer** measurements, kept because they are
+what the layer physics was worked out on; `gamma2` in particular does not
+behave this way at `N > 3`, for the reason given under
+[Layer count](#layer-count).
 
 The valley splitting of the zero multiplet **is** a layer polarisation: at
 `dU = 0` the near-zero triplet of K sits 85% on the top layer and that of K'
@@ -248,31 +513,53 @@ conduction side regardless and simply could not find the Fermi level for
 Python source.  `scipy.io.savemat` preserves shape, so a `(nB, nU)` array
 reads as `nB x nU` in MATLAB.
 
-* `scripts/dos_map.py` writes `data/dos_map_<nB>x<nU>.mat`: `B_T`, `dU_eV`,
-  `n_cm2`, `nu`, `mu_eV`, `dos_m2_eV`, `dos_layer_m2_eV` (nB x nU x 3,
-  ordered bottom/middle/top), `top_fraction`.
-* `scripts/export_levels.py` writes the raw levels on three grids
-  (`ll_vs_B.mat`, `ll_vs_dU.mat`, `ll_grid.mat`): `energy_eV` as
-  `nB x nU x n_max` NaN-padded with an `n_levels` count, plus `layer_weight`
-  (`... x 3`, rows summing to 1) and `valley` (+1 for K, -1 for K').
+Filenames always carry the layer count, built by `matio.data_name` on the
+Python side and `matlab/abc_datafile.m` on the MATLAB side -- change both
+together:
+
+```
+levels_full_6L.mat            dosmap_full_6L_g1meV.mat
+zerofield_full_6L.mat         dosmap_full_6L_g1meV_s3.5.mat
+```
+
+Two layer counts are entirely different physics and have to coexist in
+`data/`.  The count is in the filename **and** in the file as `n_layers`,
+and `abc_datafile.m` checks they agree -- a six-layer file read as a
+trilayer produces a plot that looks reasonable and is wrong.
+
+* `scripts/export_for_matlab.py` writes both products: `levels_*` (raw
+  levels on a (B, dU) grid, `energy_eV` as `nB x nU x n_max` NaN-padded
+  with an `n_levels` count, plus `layer_weight` of `... x n_layers` with
+  rows summing to 1, and `valley` +1 for K, -1 for K') and `dosmap_*`
+  (`mu_eV`, `dos_m2_eV`, `dos_layer_m2_eV` of `nB x nU x n_layers` ordered
+  bottom to top, `top_fraction`).
+* `scripts/export_zerofield.py` writes the companion `zerofield_*` on the
+  same dU grid, so a slider index selects the same physical point in both.
 
 Valleys are merged and sorted by energy in the level exports; use `valley` to
 separate them again.
 
 ### MATLAB plotting scripts (`matlab/`)
 
+Four live tools, all layer-count aware.  Set `nlayers` at the top of each;
+it picks the data file, the top-layer index and the Landau filling
+sequence -- all three, which is why it is one setting and not three.
+
 | file | what it does |
 |---|---|
-| `abc_broadening.m` | **the broadening parameters -- edit this one file** |
-| `abc_dos_tools.m` | shared routines: lineshape, DOS, Fermi-level solve |
-| `plot_dos_energy_vs_B.m` | DOS with energy on Y, field on X (the spectral fan) |
-| `plot_dos_filling_vs_B.m` | DOS at `E_F` with filling on X, field on Y |
+| `plot_abc.m` | Landau fan (`Edos`) and DOS at `E_F` over (B, dU) (`ndos`) |
+| `plot_abc_slider.m` | bands + DOS with a dU slider and a model toggle |
+| `plot_dos_shifted.m` | DOS vs gate filling, shifted to the Fermi level |
+| `plot_gatemap.m` | gate map at fixed field, live broadening |
+| `abc_datafile.m` | builds the filename, checks the file's own `n_layers` |
+| `abc_nu_lines.m` | the fan lines, computed from the layer count |
+
+Everything else is in `matlab/trilayer_only/`, which has its own README
+saying why, and how to revive one.
 
 The scripts build the DOS **from the raw levels**, applying the broadening
 themselves, which is the whole reason the exports carry levels rather than a
-pre-broadened DOS: the linewidth stays a live parameter.  `abc_broadening.m`
-is the single place it is set, and both scripts call it, so editing that one
-file changes every figure.
+pre-broadened DOS: the linewidth stays a live parameter.
 
 Base MATLAB only -- no toolboxes.  (In particular `prctile` is deliberately
 avoided; it needs Statistics and Machine Learning.)
@@ -310,10 +597,10 @@ That second one has two traps worth knowing about, both found the hard way:
   original tolerance of 1e-7 it survived and drew a spurious horizontal
   stripe across the DOS map.  The tolerance is now 1e-11.
 * **The detector can be blind.**  Where the artefacts are *exact* zero modes
-  -- the two-band models, and `six_band_minimal` -- they are pinned to E = 0
+  -- the two-band models, and `full_minimal` -- they are pinned to E = 0
   in every basis size and invisible to energy matching.  `solve_auto` falls
   back to the eigenvector path when it finds no artefacts at all, and the
-  fast path is restricted to `FAST_SAFE` (the full six-band model), where
+  fast path is restricted to `FAST_SAFE` (the full model), where
   `test_fast_solver_matches_eigenvector_solver` demonstrates exact agreement
   over 24 cases and a 442-point grid scan found zero mismatches.
 
@@ -329,7 +616,7 @@ Landau level holds `e*B/h` states per unit area regardless of the
 dispersion, so "k levels filled" means `n = 2k * e*B/h` -- a straight line
 through the origin of the (n, B) plane.  This is the Streda relation and it
 is insensitive to the band structure entirely.  Measured over 405 gaps
-spanning B = 2-12 T and dU = 20-200 meV in `six_band_minimal`, every gap
+spanning B = 2-12 T and dU = 20-200 meV in `full_minimal`, every gap
 centre lands on an even integer `nu` with deviation **exactly zero**.
 
 So the dU dependence of the Hamiltonian cannot bend a fan line.  What it
@@ -379,10 +666,15 @@ post-processing API.  Point `ABC_SEMICLASSICAL_DIR` elsewhere if the engine
 moves.
 
 ```
-python3 scripts/export_semiclassical.py six_band    # -> data/semiclassical_six_band.mat
-python3 scripts/compare_semiclassical.py six_band   # score against exact levels
-matlab -batch "addpath('matlab'); plot_semiclassical"
+python3 scripts/export_semiclassical.py full 3     # -> data/semiclassical_full_3L.mat
+python3 scripts/trilayer_only/compare_semiclassical.py six_band
+matlab -batch "addpath('matlab/trilayer_only'); plot_semiclassical"
 ```
+
+The exporter takes a layer count like the others, but **the conduction-band
+problem below is unresolved at every layer count** -- making it layer-aware
+did not touch `bc_sign()`.  The comparison script and the MATLAB plotters
+for it were not generalised and live in the `trilayer_only/` directories.
 
 The condition solved is
 
@@ -401,10 +693,10 @@ split by Landau index (the lowest three on each side of neutrality are dropped
 
 | model | term | index 3-7 | index 8+ |
 |---|---|---|---|
-| `six_band` | S | 0.336 | 0.221 |
-| `six_band` | SB | 0.302 | 0.316 |
-| `six_band` | **SBM** | 0.256 | **0.043** |
-| `six_band_minimal` | **SBM** | 0.113 | **0.061** |
+| `full` | S | 0.336 | 0.221 |
+| `full` | SB | 0.302 | 0.316 |
+| `full` | **SBM** | 0.256 | **0.043** |
+| `full_minimal` | **SBM** | 0.113 | **0.061** |
 | `two_band_minimal` | S | 0.351 | 0.551 |
 | `two_band_minimal` | SB | 0.149 | 0.230 |
 | `two_band_minimal` | **SBM** | 0.094 | **0.059** |
@@ -447,7 +739,7 @@ at dU = 200 meV -- reaches 0.4002, and a 0.40 patch loses exactly that one.
   Every dU is still computed, but `flux_converged` in the output flags the
   gapless ones and they must not be read as Berry-corrected.  Recovering this
   case needs a Wilson loop along the contour rather than a surface integral.
-* **The zero-mode multiplet.**  No orbit-area argument produces the 12-fold
+* **The zero-mode multiplet.**  No orbit-area argument produces the 4N-fold
   level at neutrality; expect the fan to be wrong at the lowest few indices.
 * **Multiple pockets.**  `onsager_fan_band` quantizes only the largest orbit,
   but a Mexican-hat band has a second one and trigonal warping adds satellites
@@ -458,11 +750,12 @@ at dU = 200 meV -- reaches 0.4002, and a 0.40 patch loses exactly that one.
 
 ## Physics worth knowing before trusting a plot
 
-* The zero-mode multiplet is 12-fold (3 orbital x 2 spin x 2 valley), and a
-  displacement field splits it **by valley, not by orbital index**: in the
-  minimal model all three zero modes of K sit at exactly `+dU/2` and all three
-  of K' at `-dU/2`.  They stay flat in `B`.  The full model keeps this
-  structure but moves and disperses the levels.
-* Everything here is **single-particle**.  The 12-fold multiplet is exactly the
+* The zero-mode multiplet is 4N-fold (N orbital x 2 spin x 2 valley) -- 12
+  at three layers, 24 at six -- and a displacement field splits it **by
+  valley, not by orbital index**: in the minimal model all `N` zero modes of
+  K sit at exactly `+dU/2` and all `N` of K' at `-dU/2`.  They stay flat in
+  `B`.  The full model keeps this structure but moves and disperses the
+  levels.
+* Everything here is **single-particle**.  The 4N-fold multiplet is exactly the
   degeneracy that interactions are known to lift in rhombohedral graphene; any
   symmetry breaking within it is outside this model.

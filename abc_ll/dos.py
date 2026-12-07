@@ -139,7 +139,7 @@ def _cnp_cached(du_key, pkey, kmax, nk, nth, model):
     from . import bands
     from .params import ABCParams
 
-    p = ABCParams(*pkey)
+    p = ABCParams(**dict(pkey))
     du = du_key * 1e-9
     k = np.linspace(1e-7, kmax, nk) / p.hbar_v
     th = np.linspace(0.0, 2 * np.pi / 3, nth)        # C3 symmetric
@@ -153,7 +153,7 @@ def _cnp_cached(du_key, pkey, kmax, nk, nth, model):
     return 0.5 * (ev + ec)
 
 
-def cnp_energy(du, p, kmax=0.40, nk=1200, nth=121, model="six_band"):
+def cnp_energy(du, p, kmax=0.40, nk=1200, nth=121, model="full"):
     """Charge-neutrality energy at interlayer potential ``du`` [eV].
 
     **E = 0 is not charge neutrality.**  The ABC chain is bipartite under
@@ -180,10 +180,14 @@ def cnp_energy(du, p, kmax=0.40, nk=1200, nth=121, model="six_band"):
     pairing minimal levels with a full-model CNP would offset every filling
     by ~6 meV worth of density.
     """
+    from . import models as _models
+
+    model = _models.canonical(model)
     if model.startswith("two_band_folded"):
-        model = "six_band_minimal" if model.endswith("minimal") else "six_band"
-    pkey = (p.gamma0, p.gamma1, p.gamma2, p.gamma3, p.gamma4, p.delta,
-            p.a, p.d0)
+        model = "full_minimal" if model.endswith("minimal") else "full"
+    pkey = (("gamma0", p.gamma0), ("gamma1", p.gamma1), ("gamma2", p.gamma2),
+            ("gamma3", p.gamma3), ("gamma4", p.gamma4), ("delta", p.delta),
+            ("a", p.a), ("d0", p.d0), ("n_layers", p.n_layers))
     return _cnp_cached(int(round(float(du) * 1e9)), pkey, kmax, nk, nth, model)
 
 
@@ -251,17 +255,84 @@ def moire_cell_area(lam=MOIRE_LAMBDA):
     return 0.5 * np.sqrt(3.0) * lam**2
 
 
-def moire_gate(n_per_cell=4.0, du_max=0.2, lam=MOIRE_LAMBDA) -> GateModel:
+#: Layer count the gate calibration below is anchored to.
+GATE_ANCHOR_LAYERS = 3
+
+
+def moire_gate(n_per_cell=4.0, du_max=0.2, lam=MOIRE_LAMBDA,
+               n_layers=GATE_ANCHOR_LAYERS) -> GateModel:
     """The single-back-gate lever arm for an ABC/hBN moire sample.
 
-    At lam = 9.45 nm, filling 4 is 5.17e12 cm^-2, which is also what
-    unscreened single-gate electrostatics gives for a 0.2 eV drop across the
-    trilayer with eps_graphite ~ 3.1 -- so the calibration is self-consistent.
+    At ``n_layers = 3`` and lam = 9.45 nm, filling 4 is 5.17e12 cm^-2, which
+    is also what unscreened single-gate electrostatics gives for a 0.2 eV
+    drop across the trilayer with eps_graphite ~ 3.1 -- so the calibration is
+    self-consistent.
+
+    **Layer-count scaling.**  That anchor is a statement about the
+    *electrostatics*, not about the moire: a single gate induces
+    ``n = eps eps0 E / e``, and the potential it drops across the stack is
+    ``dU = e E d0 (N-1)``, over ``N-1`` interlayer gaps.  So at fixed ``dU``
+    the internal field -- and therefore the density -- goes as ``1/(N-1)``,
+    and the lever arm ``kappa = n/dU`` scales the same way:
+
+        kappa(N) = kappa(3) * 2 / (N - 1)
+
+    Concretely, a six-layer stack reaches only 1.6 states per moire cell at
+    dU = 200 meV, and needs dU = 500 meV to reach 4.  That is a real
+    consequence of spreading the same potential over more gaps, not a
+    convention -- if your sample's lever arm is known independently, build
+    the :class:`GateModel` with :meth:`GateModel.from_density_at` instead.
+
+    ``n_per_cell`` keeps its trilayer meaning: the states per moire cell
+    reached at ``du_max`` *by a trilayer*.  The returned gate reaches
+    ``n_per_cell * 2/(N-1)`` there.
+
+    A monolayer has no interlayer potential to use as a gate axis, so
+    ``n_layers = 1`` is rejected.
     """
+    n = int(n_layers)
+    if n < 2:
+        raise ValueError(
+            "a single-gate dU axis needs at least two layers; n_layers="
+            f"{n_layers} has no interlayer potential difference")
+    scale = (GATE_ANCHOR_LAYERS - 1) / (n - 1)
     return GateModel.from_states_per_cell(
-        n_per_cell, moire_cell_area(lam), du_max=du_max,
-        label=f"{n_per_cell:g} states per {lam*1e9:.2f} nm moire cell "
-              f"at dU = {du_max} eV")
+        n_per_cell * scale, moire_cell_area(lam), du_max=du_max,
+        label=f"{n_per_cell*scale:g} states per {lam*1e9:.2f} nm moire cell "
+              f"at dU = {du_max} eV ({n} layers; trilayer anchor "
+              f"{n_per_cell:g}, scaled by 2/(N-1))")
+
+
+def du_grid(n_base, du_max=0.20, fine=0.0714, refine=4):
+    """dU samples: uniform outside +-``fine``, refined by ``refine`` inside.
+
+    The gate axis needs to be finer near charge neutrality than far from it,
+    for two separate reasons.  On a DOS map at fixed filling step the fan
+    lines crowd together as B falls -- a gap of 4 in Landau filling is 0.75
+    states/cell at 10 T but 0.075 at 1 T -- so a grid that resolves the fan
+    at high field misses it at low field.  On a levels file the constraint is
+    different: the levels themselves move about 4.7 meV per 10 meV of dU,
+    several times a typical linewidth, so anything plotted against dU is
+    aliased unless the step is well under one linewidth.  Neither can be
+    repaired afterwards by interpolation -- the sorted level list swaps
+    branches across the zero-mode multiplet and invents levels inside gaps.
+
+    ``fine`` defaults to filling +-5 at the screening factor of 3.5 used in
+    the MATLAB scripts.  ``refine = 1`` gives a plain uniform grid.
+
+    Built by construction rather than by merging two grids, so there are no
+    near-duplicate points a tolerance would have to chase.  Both exporters
+    call this, because `matlab/plot_abc_slider.m` requires the levels and
+    zero-field files to carry dU axes agreeing to 1e-9.
+    """
+    base = np.linspace(-du_max, du_max, n_base)
+    if refine <= 1 or fine <= 0:
+        return base
+    step = (base[1] - base[0]) / refine
+    k = int(round(fine / step))
+    inner = np.arange(-k, k + 1) * step
+    outer = base[np.abs(base) > inner[-1] + 0.25 * step]
+    return np.sort(np.concatenate([outer, inner]))
 
 
 def levels_both_valleys(model, B, du, p, window=None, valleys=(+1, -1),
@@ -279,8 +350,9 @@ def levels_and_layers(model, B, du, p, window=None, valleys=(+1, -1),
                       e_range=None):
     """Landau levels of all valleys plus their per-layer weights.
 
-    Returns ``(energy, layer_weight)`` with shapes ``(n,)`` and ``(n, 3)``,
-    sorted by energy.  Requires eigenvectors, so this is the expensive path.
+    Returns ``(energy, layer_weight)`` with shapes ``(n,)`` and
+    ``(n, p.n_layers)``, sorted by energy.  Requires eigenvectors, so this is
+    the expensive path.
     """
     from . import landau
 
@@ -298,9 +370,12 @@ def levels_and_layers(model, B, du, p, window=None, valleys=(+1, -1),
 
 
 def dos_layers(mu, levels, layer_weight, B, broadening: Broadening, g_spin=2):
-    """DOS at ``mu`` resolved by layer: a (3,) array summing to :func:`dos`.
+    """DOS at ``mu`` resolved by layer: an ``(n_layers,)`` array summing to
+    :func:`dos`.
 
-    Layer 0 is the bottom (on-site potential -dU/2), layer 2 the top (+dU/2).
+    Layer 0 is the bottom (on-site potential -dU/2), the last the top
+    (+dU/2).  The length is taken from ``layer_weight``, so it follows the
+    solve rather than being assumed.
     """
     gam = float(broadening.width(B))
     deg = g_spin * nphi(B)

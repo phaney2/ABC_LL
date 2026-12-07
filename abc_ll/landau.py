@@ -1,5 +1,9 @@
-"""Landau-level Hamiltonians for ABC trilayer graphene, at several levels of
-approximation, plus a solver.
+"""Landau-level Hamiltonians for ABC (rhombohedral) multilayer graphene, at
+several levels of approximation, plus a solver.
+
+The number of layers is a free parameter, carried on ``ABCParams.n_layers``
+(default 3).  Everything below -- matrix size, bandwidth, basis-size
+heuristic, layer bookkeeping, truncation caps -- derives from it.
 
 Ladder-operator conventions
 ---------------------------
@@ -41,30 +45,16 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.linalg import eig_banded
 
-from .params import ABCParams, layer_potentials
+from . import models
+from .models import DENSE_MODELS, MODELS, canonical, layer_of, n_bands
+from .params import ABCParams, layer_potentials, stack_couplings
 
-MODELS = (
-    "two_band_minimal",         # cubic touching + rigid du/2; the textbook model
-    "two_band",                 # + gap renormalisation, gamma2, gamma3
-    "two_band_folded",          # exact Loewdin folding of the six-band model
-    "two_band_folded_minimal",  # ditto, gamma0/gamma1 only
-    "six_band_minimal",         # gamma0, gamma1 only
-    "six_band",                 # gamma0..gamma4, delta
-)
-
-#: number of sublattice components for each model
-NBANDS = {
-    "two_band_minimal": 2,
-    "two_band": 2,
-    "two_band_folded": 2,
-    "two_band_folded_minimal": 2,
-    "six_band_minimal": 6,
-    "six_band": 6,
-}
-
-#: models whose Hamiltonian is dense (the folding inverts the dimer block, so
-#: the result couples all Landau indices) and must use a dense eigensolver.
-DENSE_MODELS = frozenset({"two_band_folded", "two_band_folded_minimal"})
+__all__ = [
+    "MODELS", "DENSE_MODELS", "ladder", "pi_matrices", "h_full", "h_chiral",
+    "h_two_band", "h_two_band_folded", "build", "Levels", "solve_levels",
+    "solve_levels_vals", "solve_auto", "converged_levels", "suggest_n_ll",
+    "spectrum_vs", "n_bands", "layer_of",
+]
 
 
 # ------------------------------------------------------------------ ladder
@@ -81,90 +71,90 @@ def pi_matrices(n_ll: int, valley: int, omega: float):
 
 
 # ------------------------------------------------------- model Hamiltonians
-def h_two_band(B, du, p: ABCParams, n_ll=256, valley=1, minimal=False):
-    """Effective two-band (A1, B3) Hamiltonian in the Landau-level basis.
+def h_chiral(B, du, p: ABCParams, n_ll=256, valley=1):
+    """The textbook chiral two-band model on the chain ends ``(A1, BN)``.
 
-    ``minimal=True`` gives the textbook model: a pure cubic band touching
-    plus a rigid ``+-du/2`` layer splitting,
+    A pure ``N``-chiral band touching plus a rigid ``+-du/2`` layer splitting,
 
-        H = [[ -du/2 ,  (v pi^dg)^3 / gamma1^2 ],
-             [  h.c. ,  +du/2                  ]]
+        H = [[ -du/2 ,  (v pi^dg)^N / (-gamma1)^(N-1) ],
+             [  h.c. ,  +du/2                         ]]
 
-    ``minimal=False`` additionally keeps the three corrections that are the
-    same order as, or larger than, the features of interest below ~20 meV:
-
-    1. The momentum-dependent renormalisation of the gap that the displacement
-       field acquires through the dimer sites (second order in v):
-       ``u1 -> u1 - (u1-u2) v^2 pi^dg pi / (2 gamma1^2)`` and likewise for B3.
-       This is what turns the band edges into a Mexican hat; dropping it gives
-       a monotonic ``sqrt(Delta^2 + c^2 k^6)`` dispersion with no hat at all.
-    2. The direct A1-B3 coupling ``gamma2/2``, which splits the cubic band
-       touching into separate Dirac points at the ~10 meV scale.
-    3. The gamma3-induced term ``-(v v3/gamma1)(pi pi^dg + pi^dg pi)``, which
-       arises at second order through either dimer pair and is isotropic in
-       |k| (in ABC, unlike bilayer, gamma3 does *not* produce a direct trigonal
-       term in the two-band model).
+    At ``N = 1`` this is monolayer graphene, at ``N = 2`` the textbook
+    quadratic bilayer, at ``N = 3`` the cubic trilayer touching.  In a
+    truncated oscillator basis ``(a^dg)^N`` has exactly ``N`` zero modes,
+    which is where the ``4N``-fold zero-mode multiplet (N orbital x 2 spin
+    x 2 valley) comes from.
     """
-    p_ = p.minimal() if minimal else p
     omega = float(p.omega(B))
     vpi, vpid = pi_matrices(n_ll, valley, omega)
     eye = np.eye(n_ll)
-    u1, u2, u3 = layer_potentials(du)
-    g1 = p.gamma1
+    u = layer_potentials(du, p.n_layers)
 
-    # off-diagonal A1-B3
-    x = vpid @ vpid @ vpid / g1**2
-    if not minimal:
-        x = x + 0.5 * p_.gamma2 * eye
-        x = x - (p_.gamma3 / p_.gamma0) / g1 * (vpi @ vpid + vpid @ vpi)
+    x = vpid
+    for _ in range(p.n_layers - 1):
+        x = x @ vpid
+    x = x / (-p.gamma1) ** (p.n_layers - 1)
 
-    h11 = u1 * eye
-    h22 = u3 * eye
-    if not minimal:
-        h11 = h11 - (u1 - u2) / (2 * g1**2) * (vpid @ vpi)
-        h22 = h22 - (u3 - u2) / (2 * g1**2) * (vpi @ vpid)
+    return np.block([[u[0] * eye, x], [x.conj().T, u[-1] * eye]])
 
+
+def h_two_band(B, du, p: ABCParams, n_ll=256, valley=1, minimal=False):
+    """Effective two-band ``(A1, BN)`` Hamiltonian in the Landau-level basis.
+
+    ``minimal=True`` dispatches to :func:`h_chiral`.  ``minimal=False`` adds
+    the corrections of the same order as the features of interest below
+    ~20 meV -- see :mod:`abc_ll.twoband`, which holds the formulas so the
+    zero-field and finite-field versions cannot disagree.
+
+    **Do not use this in a field.**  Every correction is a term in a series
+    in ``(|v pi|/gamma1)^2``, and ``|v pi|^2 -> omega^2 n`` grows without
+    bound with the Landau index, so the truncation diverges from the exact
+    answer at high index.  ``'2band'`` maps to ``two_band_minimal``
+    everywhere in the pipeline for exactly this reason.  Use
+    :func:`h_two_band_folded` for an honest two-band model in a field.
+    """
+    if minimal:
+        return h_chiral(B, du, p, n_ll, valley)
+
+    import operator
+
+    from .twoband import extended_two_band
+
+    omega = float(p.omega(B))
+    vpi, vpid = pi_matrices(n_ll, valley, omega)
+    eye = np.eye(n_ll)
+    h11, h22, x = extended_two_band(vpi=vpi, vpid=vpid, eye=eye, du=du, p=p,
+                                    matmul=operator.matmul)
     return np.block([[h11, x], [x.conj().T, h22]])
 
 
-def h_six_band(B, du, p: ABCParams, n_ll=256, valley=1, minimal=False):
-    """Full six-band Hamiltonian in basis (A1, B1, A2, B2, A3, B3).
+def h_full(B, du, p: ABCParams, n_ll=256, valley=1, minimal=False):
+    """Full ``2N x 2N`` Hamiltonian in basis ``(A1, B1, A2, B2, ..., AN, BN)``.
 
     ``minimal=True`` keeps only gamma0 and gamma1 (useful as a controlled
     check that the two-band projection is doing what it should).
+
+    The matrix elements come from :func:`params.stack_couplings`, which
+    `bands.h_full_k` reads as well.
     """
     p_ = p.minimal() if minimal else p
     omega = float(p.omega(B))
     vpi, vpid = pi_matrices(n_ll, valley, omega)
-    eye = np.eye(n_ll)
-    zero = np.zeros((n_ll, n_ll))
-    u1, u2, u3 = layer_potentials(du)
-    d = p_.delta
+    ops = {"I": np.eye(n_ll), "pi": vpi, "pid": vpid}
 
-    v3pi = (p_.gamma3 / p_.gamma0) * vpi
-    v3pid = (p_.gamma3 / p_.gamma0) * vpid
-    v4pid = (p_.gamma4 / p_.gamma0) * vpid
-    g1 = p_.gamma1 * eye
-    g2 = 0.5 * p_.gamma2 * eye
-
-    #            A1        B1          A2          B2          A3          B3
-    rows = [
-        [u1 * eye, vpid, -v4pid, v3pi, zero, g2],
-        [None, (u1 + d) * eye, g1, -v4pid, zero, zero],
-        [None, None, (u2 + d) * eye, vpid, -v4pid, v3pi],
-        [None, None, None, (u2 + d) * eye, g1, -v4pid],
-        [None, None, None, None, (u3 + d) * eye, vpid],
-        [None, None, None, None, None, u3 * eye],
-    ]
-    for i in range(6):
-        for j in range(i):
-            rows[i][j] = rows[j][i].conj().T
-    return np.block(rows)
+    ns = p.n_sites
+    h = np.zeros((ns * n_ll, ns * n_ll))
+    for i, j, kind, c in stack_couplings(p_, du):
+        block = c * ops[kind]
+        h[i * n_ll:(i + 1) * n_ll, j * n_ll:(j + 1) * n_ll] = block
+        if i != j:
+            h[j * n_ll:(j + 1) * n_ll, i * n_ll:(i + 1) * n_ll] = block.conj().T
+    return h
 
 
 def h_two_band_folded(B, du, p: ABCParams, n_ll=256, valley=1, minimal=False,
                       e_fold=0.0):
-    """Exact Loewdin folding of the six-band model onto the (A1, B3) subspace.
+    """Exact Loewdin folding of the full model onto the ``(A1, BN)`` subspace.
 
     ``H_eff(E) = H_LL + H_LH (E - H_HH)^{-1} H_HL``, evaluated at ``E = e_fold``
     (default: charge neutrality).  This is exact for states at ``e_fold`` and
@@ -174,13 +164,14 @@ def h_two_band_folded(B, du, p: ABCParams, n_ll=256, valley=1, minimal=False,
     silently drops.
 
     Comparing ``two_band`` against this isolates the error of the ``pi ->
-    ladder`` substitution; comparing this against ``six_band`` isolates the
+    ladder`` substitution; comparing this against ``full`` isolates the
     error of restricting to two bands at all.
     """
-    h = h_six_band(B, du, p, n_ll=n_ll, valley=valley, minimal=minimal)
+    h = h_full(B, du, p, n_ll=n_ll, valley=valley, minimal=minimal)
     n = n_ll
-    lo = np.r_[0:n, 5 * n:6 * n]          # A1, B3
-    hi = np.r_[n:5 * n]                   # B1, A2, B2, A3  (the dimer sites)
+    ns = p.n_sites
+    lo = np.r_[0:n, (ns - 1) * n:ns * n]    # A1, BN -- the chain ends
+    hi = np.r_[n:(ns - 1) * n]              # every dimer site in between
     h_ll = h[np.ix_(lo, lo)]
     h_lh = h[np.ix_(lo, hi)]
     h_hh = h[np.ix_(hi, hi)]
@@ -189,21 +180,21 @@ def h_two_band_folded(B, du, p: ABCParams, n_ll=256, valley=1, minimal=False,
     return 0.5 * (h_eff + h_eff.conj().T)   # symmetrise away round-off
 
 
+_BUILDER = {
+    "two_band_minimal": lambda B, du, p, n, xi: h_chiral(B, du, p, n, xi),
+    "two_band": lambda B, du, p, n, xi: h_two_band(B, du, p, n, xi, False),
+    "two_band_folded": lambda B, du, p, n, xi: h_two_band_folded(
+        B, du, p, n, xi, False),
+    "two_band_folded_minimal": lambda B, du, p, n, xi: h_two_band_folded(
+        B, du, p, n, xi, True),
+    "full_minimal": lambda B, du, p, n, xi: h_full(B, du, p, n, xi, True),
+    "full": lambda B, du, p, n, xi: h_full(B, du, p, n, xi, False),
+}
+
+
 def build(model: str, B, du, p: ABCParams, n_ll=256, valley=1):
     """Dispatch to the requested model's Landau-level Hamiltonian."""
-    if model == "two_band_minimal":
-        return h_two_band(B, du, p, n_ll, valley, minimal=True)
-    if model == "two_band":
-        return h_two_band(B, du, p, n_ll, valley, minimal=False)
-    if model == "two_band_folded":
-        return h_two_band_folded(B, du, p, n_ll, valley, minimal=False)
-    if model == "two_band_folded_minimal":
-        return h_two_band_folded(B, du, p, n_ll, valley, minimal=True)
-    if model == "six_band_minimal":
-        return h_six_band(B, du, p, n_ll, valley, minimal=True)
-    if model == "six_band":
-        return h_six_band(B, du, p, n_ll, valley, minimal=False)
-    raise ValueError(f"unknown model {model!r}; expected one of {MODELS}")
+    return _BUILDER[canonical(model)](B, du, p, n_ll, valley)
 
 
 # ------------------------------------------------------------------ solver
@@ -228,30 +219,16 @@ def _banded_upper(h: np.ndarray, bw: int) -> np.ndarray:
     return ab
 
 
-def _bandwidth(model: str, nb: int) -> int:
-    """Max |Delta n| coupling in the model, converted to a matrix bandwidth."""
-    # six-band: only I, a, a^dg appear -> |Delta n| <= 1
-    # two-band: a^3 appears            -> |Delta n| <= 3
-    dn = 1 if nb == 6 else 3
+def _bandwidth(model: str, nb: int, n_layers: int) -> int:
+    """Max |Delta n| coupling in the model, converted to a matrix bandwidth.
+
+    Full model: only ``I``, ``a`` and ``a^dg`` appear, so ``|Delta n| <= 1``,
+    independent of the layer count -- the matrix gets taller but not wider in
+    Landau index.  Two-band: the chiral term is ``(a^dg)^N``, so
+    ``|Delta n| <= N`` and the band *does* widen with the layer count.
+    """
+    dn = 1 if models.is_full(model) else int(n_layers)
     return dn * nb + (nb - 1)
-
-
-#: Which layer each sublattice component of a model belongs to (0-indexed:
-#: layer 0 is the bottom, layer 2 the top).  In the six-band basis
-#: (A1,B1,A2,B2,A3,B3) that is simply ``s // 2``; the two-band models keep
-#: only A1 (bottom) and B3 (top).
-LAYER_OF = {
-    "two_band_minimal": (0, 2),
-    "two_band": (0, 2),
-    "two_band_folded": (0, 2),
-    "two_band_folded_minimal": (0, 2),
-    "six_band_minimal": (0, 0, 1, 1, 2, 2),
-    "six_band": (0, 0, 1, 1, 2, 2),
-}
-
-#: Index of the top layer.  With the linear potential drop of
-#: `params.layer_potentials`, the top layer sits at ``u3 = +du/2``.
-TOP_LAYER = 2
 
 
 @dataclass
@@ -264,9 +241,11 @@ class Levels:
     valley: int
     model: str
     n_ll: int
+    n_layers: int = 3
     n_dropped: int = 0          # states rejected as truncation artefacts
-    #: (n_levels, 3) fraction of each level's weight on layers 1, 2, 3.
-    #: Rows sum to 1.  ``None`` unless the solve requested it.
+    #: ``(n_levels, n_layers)`` fraction of each level's weight on each
+    #: layer, bottom first.  Rows sum to 1.  ``None`` unless the solve
+    #: requested it.
     layer_weight: np.ndarray | None = None
 
     def __len__(self):
@@ -277,23 +256,25 @@ class Levels:
         """Fraction of each level residing on the top layer."""
         if self.layer_weight is None:
             raise ValueError("solve with layers=True to get layer weights")
-        return self.layer_weight[:, TOP_LAYER]
+        return self.layer_weight[:, models.top_layer(self.n_layers)]
 
 
-def _layer_weights(vecs: np.ndarray, model: str, n_ll: int) -> np.ndarray:
-    """Per-level weight on each of the three layers, from LL-major eigenvectors.
+def _layer_weights(vecs: np.ndarray, model: str, n_ll: int,
+                   n_layers: int) -> np.ndarray:
+    """Per-level weight on each layer, from LL-major eigenvectors.
 
     ``vecs`` is ``(nb*n_ll, n_levels)`` indexed as ``n*nb + s``, so reshaping
     to ``(n_ll, nb, n_levels)`` and summing |.|^2 over the Landau index gives
-    the weight per sublattice, which then groups into layers.
+    the weight per sublattice, which then groups into layers.  Returns
+    ``(n_levels, n_layers)``.
     """
-    nb = NBANDS[model]
+    nb = n_bands(model, n_layers)
     w = np.abs(vecs.reshape(n_ll, nb, -1)) ** 2
     per_sub = w.sum(axis=0)                       # (nb, n_levels)
-    out = np.zeros((3, per_sub.shape[1]))
-    for s, layer in enumerate(LAYER_OF[model]):
+    out = np.zeros((n_layers, per_sub.shape[1]))
+    for s, layer in enumerate(layer_of(model, n_layers)):
         out[layer] += per_sub[s]
-    return (out / out.sum(axis=0, keepdims=True)).T   # (n_levels, 3)
+    return (out / out.sum(axis=0, keepdims=True)).T   # (n_levels, n_layers)
 
 
 def _as_range(window, e_range):
@@ -323,14 +304,15 @@ def solve_levels_vals(
     own, so it is only safe behind :func:`solve_auto`, which compares two
     basis sizes instead.
     """
-    nb = NBANDS[model]
+    model = canonical(model)
+    nb = n_bands(model, p.n_layers)
     lo, hi = _as_range(window, e_range)
     h = build(model, B, du, p, n_ll=n_ll, valley=valley)
     h = _to_ll_major(h, nb)
     if model in DENSE_MODELS:
         vals = np.linalg.eigvalsh(h)
         return np.sort(vals[(vals >= lo) & (vals <= hi)])
-    ab = _banded_upper(h, _bandwidth(model, nb))
+    ab = _banded_upper(h, _bandwidth(model, nb, p.n_layers))
     return np.sort(eig_banded(ab, lower=False, select="v",
                               select_range=(lo, hi), eigvals_only=True))
 
@@ -355,7 +337,8 @@ def solve_levels(
     the basis truncation.  Computes eigenvectors, so it is ~20x more expensive
     than :func:`solve_levels_vals`.
     """
-    nb = NBANDS[model]
+    model = canonical(model)
+    nb = n_bands(model, p.n_layers)
     lo, hi = _as_range(window, e_range)
     h = build(model, B, du, p, n_ll=n_ll, valley=valley)
     h = _to_ll_major(h, nb)
@@ -365,7 +348,7 @@ def solve_levels(
         sel = (vals >= lo) & (vals <= hi)
         vals, vecs = vals[sel], vecs[:, sel]
     else:
-        bw = _bandwidth(model, nb)
+        bw = _bandwidth(model, nb, p.n_layers)
         ab = _banded_upper(h, bw)
         vals, vecs = eig_banded(
             ab, lower=False, select="v", select_range=(lo, hi)
@@ -379,7 +362,8 @@ def solve_levels(
 
     vals, vecs = vals[keep], vecs[:, keep]
     order = np.argsort(vals)
-    lw = _layer_weights(vecs[:, order], model, n_ll) if layers else None
+    lw = (_layer_weights(vecs[:, order], model, n_ll, p.n_layers)
+          if layers else None)
 
     return Levels(
         energy=vals[order],
@@ -388,6 +372,7 @@ def solve_levels(
         valley=int(valley),
         model=model,
         n_ll=n_ll,
+        n_layers=p.n_layers,
         n_dropped=int(np.sum(~keep)),
         layer_weight=lw,
     )
@@ -397,55 +382,90 @@ def suggest_n_ll(model: str, B: float, p: ABCParams, window: float = 0.3,
                  safety: float = 6.0, n_min: int = 96, n_max: int = 4096) -> int:
     """Heuristic *starting* basis size; always refine with :func:`solve_auto`.
 
-    Two-band:  E_n ~ omega^3 n^{3/2} / gamma1^2  ->  n ~ (window gamma1^2 /
-    omega^3)^{2/3}.  Six-band: the highest relevant branch is Dirac-like,
-    E_n ~ omega sqrt(n)  ->  n ~ (window / omega)^2.
+    Chiral branch:  ``E_n ~ omega^N n^{N/2} / gamma1^{N-1}``, so
+    ``n ~ (window gamma1^{N-1} / omega^N)^{2/N}``.  Full model: the highest
+    relevant branch is Dirac-like, ``E_n ~ omega sqrt(n)``, so
+    ``n ~ (window / omega)^2``.  Both are evaluated and the larger wins,
+    because which one binds depends on B, on the window and on N.
 
-    The safety factor is deliberately large.  The pure-cubic estimate badly
-    undercounts the true number of levels once gamma2 is on: it splits the
-    cubic touching into three Dirac cones with a small velocity, and the
-    closely spaced levels around them can easily double or triple the level
-    count inside a given window.
+    At ``N = 3`` the chiral estimate is the familiar ``(window gamma1^2 /
+    omega^3)^{2/3}``.  It grows quickly with N -- the band flattens as
+    ``k^N``, so a fixed energy window holds many more levels -- which is the
+    main reason a six-layer solve costs more than a trilayer one.
+
+    The safety factor is deliberately large.  The pure-chiral estimate badly
+    undercounts the true number of levels once gamma2 is on: at N = 3 it
+    splits the cubic touching into three Dirac cones with a small velocity,
+    and the closely spaced levels around them can easily double or triple the
+    level count inside a given window.
     """
+    n_layers = p.n_layers
     omega = float(p.omega(B))
-    n_cubic = (window * p.gamma1**2 / omega**3) ** (2.0 / 3.0)
+    n_chiral = (window * p.gamma1 ** (n_layers - 1)
+                / omega ** n_layers) ** (2.0 / n_layers)
     n_dirac = (window / omega) ** 2
-    n = safety * max(n_cubic, n_dirac)
+    n = safety * max(n_chiral, n_dirac)
     return int(np.clip(np.ceil(n), n_min, n_max))
 
 
-#: a converged solve still rejects a few states whose tails genuinely reach the
-#: top of the basis; more than this many means the basis is too small.
-DROP_FLOOR = 6
+#: Truncation artefacts, as a function of the layer count.
+#:
+#: Cutting the ladder leaves the rhombohedral dimer chain with dangling
+#: links, which produce a few spurious SSH-like states near E = 0.  The
+#: count is a property of the chain, so it grows with the number of layers:
+#: at N = 3 it was measured at 3 per valley for the full model, and the caps
+#: below were 6 and 8.  Both are now ``per_layer * N + slack``, calibrated by
+#: `scripts/calibrate_truncation.py` and pinned by
+#: `tests/test_multilayer.py::test_truncation_caps_are_calibrated`.
+#:
+#: Getting these wrong is the most dangerous single failure mode in the
+#: package: too low and `solve_auto` raises on a perfectly good solve, too
+#: high and spurious levels reach the DOS as horizontal stripes that look
+#: like physics.  So they are measured, not guessed.
+_DROP_PER_LAYER = 2
+_ARTIFACT_PER_LAYER = 2
+_ARTIFACT_SLACK = 2
 
-#: Cutting the ladder leaves the ABC dimer chain with dangling links, which
-#: produce a few spurious SSH-like states near E = 0.  Empirically 3 per
-#: valley for the six-band model.  More than this many unmatched levels means
-#: the basis is genuinely too small, not merely truncated.
-ARTIFACT_CAP = 8
+
+def drop_floor(n_layers: int) -> int:
+    """A converged solve still rejects this many genuine edge states.
+
+    More than this means the basis is too small.  ``6`` at ``n_layers = 3``,
+    which is what the trilayer code used.
+    """
+    return _DROP_PER_LAYER * int(n_layers)
+
+
+def artifact_cap(n_layers: int) -> int:
+    """Unmatched levels the fast path tolerates as truncation artefacts.
+
+    More than this means the basis is genuinely too small, not merely
+    truncated.  ``8`` at ``n_layers = 3``.
+    """
+    return _ARTIFACT_PER_LAYER * int(n_layers) + _ARTIFACT_SLACK
 
 #: When the fast path sees *zero* unmatched levels, its artefact detector is
 #: blind and it must hand over to the eigenvector path -- see `solve_auto`.
 #:
 #: Cutting the ladder always leaves dangling links, so a truncated solve
-#: always carries a few spurious states.  In the full six-band model gamma2
+#: always carries a few spurious states.  In the full model gamma2
 #: pushes them off zero and they drift by ~1e-4 eV between basis sizes, where
 #: the matching catches them (genuine levels agree to ~1e-16).  But with
-#: gamma2 off -- `six_band_minimal` -- or in the two-band models, where the
-#: truncated ``a^3`` leaves states with no partner at all, the artefacts are
+#: gamma2 off -- `full_minimal` -- or in the two-band models, where the
+#: truncated ``a^N`` leaves states with no partner at all, the artefacts are
 #: *exact* zero modes: pinned to E = 0 in every basis size and
 #: indistinguishable from the genuine zero-mode multiplet by energy alone.
 #: Finding none is therefore the signature of exactly that blindness, not of
 #: a clean solve.
 #:
 #: That fallback catches total blindness but not *partial* blindness (one
-#: artefact drifting while another stays pinned, which `six_band_minimal`
+#: artefact drifting while another stays pinned, which `full_minimal`
 #: does at finite dU).  So the fast path is additionally restricted to the
 #: models where `test_fast_solver_matches_eigenvector_solver` demonstrates
 #: exact agreement -- which is the production model, the only one the DOS
 #: maps use.  Everything else takes the eigenvector path, which is cheap for
-#: a two-band model anyway (3x smaller in each dimension).
-FAST_SAFE = frozenset({"six_band"})
+#: a two-band model anyway (N times smaller in each dimension).
+FAST_SAFE = frozenset({"full"})
 
 
 def _common(b, a, tol):
@@ -482,16 +502,18 @@ def solve_auto(
     after them and corrupts anything built on top (filling, DOS, fan plots).
 
     The number of rejected states is the convergence signal: a converged solve
-    rejects a small constant (``DROP_FLOOR``) of genuine edge states, whereas
-    an undersized basis rejects tens.  ``verify=True`` additionally confirms
+    rejects a small constant (:func:`drop_floor`, which scales with the layer
+    count) of genuine edge states, whereas an undersized basis rejects tens.  ``verify=True`` additionally confirms
     the result against a doubled basis, which is ~10x more expensive and is
     meant for spot checks rather than production grids.
 
     Raises ``RuntimeError`` if convergence is not reached and ``strict``.
     """
+    model = canonical(model)
     lo, hi = _as_range(window, e_range)
     w_size = max(abs(lo), abs(hi))
     n = n_ll if n_ll is not None else suggest_n_ll(model, B, p, w_size)
+    cap = artifact_cap(p.n_layers)
     if fast is None:
         fast = model in FAST_SAFE
     if layers:
@@ -524,10 +546,10 @@ def solve_auto(
             if n_art == 0:
                 fast = False        # detector is blind here; hand over below
                 break
-            if n_art <= ARTIFACT_CAP:
+            if n_art <= cap:
                 return Levels(energy=keep, B=float(B), du=float(du),
                               valley=int(valley), model=model, n_ll=m,
-                              n_dropped=n_art)
+                              n_layers=p.n_layers, n_dropped=n_art)
             n, a = 2 * n, solve_levels_vals(model, B, du, p, n_ll=2 * n,
                                             valley=valley, e_range=(lo, hi))
         else:
@@ -536,16 +558,18 @@ def solve_auto(
                     f"{model} at B={B} T, du={du} eV, valley={valley}: "
                     f"{n_art} levels still unmatched between basis sizes "
                     f"after {max_doublings} doublings (n_ll={n}); expected at "
-                    f"most {ARTIFACT_CAP} truncation artefacts. Narrow the "
-                    f"energy range or raise `max_doublings`.")
+                    f"most {cap} truncation artefacts (n_layers="
+                    f"{p.n_layers}). Narrow the energy range or raise "
+                    f"`max_doublings`.")
             return Levels(energy=keep, B=float(B), du=float(du),
                           valley=int(valley), model=model, n_ll=n,
-                          n_dropped=n_art)
+                          n_layers=p.n_layers, n_dropped=n_art)
 
     cur = solve_levels(model, B, du, p, n_ll=n, valley=valley,
                        e_range=(lo, hi), layers=layers)
+    floor = drop_floor(p.n_layers)
     for _ in range(max_doublings):
-        if cur.n_dropped <= DROP_FLOOR:
+        if cur.n_dropped <= floor:
             break
         n *= 2
         cur = solve_levels(model, B, du, p, n_ll=n, valley=valley,

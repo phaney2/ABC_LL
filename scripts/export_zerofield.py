@@ -15,7 +15,12 @@ about K, so one 120-degree sector times three suffices; and time reversal
 maps K to K' at the same energy (dU is a scalar potential), so one valley
 doubled gives the total.
 
-Run:  python3 scripts/export_zerofield.py six_band
+Run:  python3 scripts/export_zerofield.py full        # trilayer
+      python3 scripts/export_zerofield.py full 6      # six layers
+
+Must be run with the same model, layer count and dU grid as the matching
+levels file: matlab/plot_abc_slider.m compares the two dU axes at 1e-9 and
+refuses to run if they differ.
 """
 
 from __future__ import annotations
@@ -27,22 +32,22 @@ import time
 import numpy as np
 from scipy.io import savemat
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from abc_ll import bands as bandmod, dos as dosmod, matio  # noqa: E402
-from abc_ll.params import DEFAULT as _P  # noqa: E402
+from _cli import CACHE, banner, parse  # noqa: E402
+from abc_ll import bands as bandmod, dos as dosmod, matio, models  # noqa: E402
 
-HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CACHE = os.path.join(HERE, "data")
-
-_ALIAS = {"6band": "six_band", "6band_minimal": "six_band_minimal",
-          "2band": "two_band", "2band_minimal": "two_band_minimal"}
-_arg = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("MODEL", "six_band")
-MODEL = _ALIAS.get(_arg, _arg)
-P = _P.minimal() if MODEL.endswith("minimal") else _P
+MODEL, P = parse()
+NLAYERS = P.n_layers
 
 NDU = int(os.environ.get("NDU", 41))
 DU_MAX = float(os.environ.get("DU_MAX", 0.20))
+#: Gate-axis refinement, matching scripts/export_for_matlab.py.  Keep these
+#: equal to the levels file's NDU and DU_REFINE_LEV: plot_abc_slider.m
+#: compares the two dU axes at 1e-9 and refuses to run if they differ.
+DU_FINE = float(os.environ.get("DU_FINE", 0.0714))
+DU_REFINE = int(os.environ.get("DU_REFINE_LEV", 1))
 E_WIN = float(os.environ.get("E_WIN", 0.16))      # eV, matches the LL window
 NE = int(os.environ.get("NE", 1281))              # 0.25 meV bins over +-160
 KMAX_EV = float(os.environ.get("KMAX_EV", 0.40))  # cut extent, as hbar*v*k
@@ -81,26 +86,28 @@ def zero_field_dos(du, edges):
 
 
 if __name__ == "__main__":
-    du = np.linspace(-DU_MAX, DU_MAX, NDU)
+    du = dosmod.du_grid(NDU, du_max=DU_MAX, fine=DU_FINE, refine=DU_REFINE)
+    ndu = len(du)
     edges = np.linspace(-E_WIN, E_WIN, NE + 1)
     ecen = 0.5 * (edges[:-1] + edges[1:])
     kx_ev = np.linspace(-KMAX_EV, KMAX_EV, NK_CUT)
 
-    print(f"{MODEL}: zero-field bands and DOS at {NDU} dU values")
+    print(banner(MODEL, P, f"zero-field bands and DOS at {ndu} dU values"))
     t0 = time.perf_counter()
-    nb = 2 if MODEL.startswith("two_band") else 6
-    bands_out = np.empty((NDU, NK_CUT, nb))
-    dos_out = np.empty((NDU, NE))
-    cnp = np.empty(NDU)
+    nb = models.n_bands(MODEL, NLAYERS)
+    bands_out = np.empty((ndu, NK_CUT, nb))
+    dos_out = np.empty((ndu, NE))
+    cnp = np.empty(ndu)
     for i, u in enumerate(du):
         bands_out[i] = band_cut(u)
         dos_out[i] = zero_field_dos(u, edges)
         cnp[i] = dosmod.cnp_energy(float(u), P, model=MODEL)
     print(f"  {time.perf_counter()-t0:.0f} s")
 
-    gate = dosmod.moire_gate()
+    gate = dosmod.moire_gate(n_layers=NLAYERS)
     out = {
         "model": MODEL,
+        "n_layers": NLAYERS,
         "dU_eV": du, "dU_meV": du * 1e3,
         "cnp_eV": cnp, "cnp_meV": cnp * 1e3,
         "hbarv_kx_eV": kx_ev,
@@ -108,7 +115,7 @@ if __name__ == "__main__":
         "E_eV": ecen, "E_meV": ecen * 1e3,
         "dos_m2_eV": dos_out, "dos_cm2_eV": dos_out / 1e4,
         "n_m2": gate.density(du), "n_cm2": gate.density(du) / 1e4,
-        "filling_moire": 4.0 * du / gate.du_max,
+        "filling_moire": gate.density(du) * dosmod.moire_cell_area(),
         "params": matio.param_struct(P),
         "gate": matio.gate_struct(gate),
         "units": {
@@ -119,7 +126,8 @@ if __name__ == "__main__":
             "cnp_eV": "charge-neutrality energy -- not zero for the full model",
         },
         "readme": (
-            "Zero-field band structure and DOS for ABC trilayer graphene, on "
+            f"Zero-field band structure and DOS for ABC {NLAYERS}-layer "
+            "graphene, on "
             "the same dU grid as the matching levels_<model>.mat, so the same "
             "index selects the same physical point. Bands are a cut at "
             "ky = 0 with kx of both signs, since trigonal warping makes the "
@@ -127,6 +135,6 @@ if __name__ == "__main__":
             "using C3 symmetry and time reversal to cut the cost, in the "
             "same units as the Landau-level DOS so the two are comparable."),
     }
-    path = os.path.join(CACHE, f"zerofield_{MODEL}.mat")
+    path = os.path.join(CACHE, matio.data_name("zerofield", MODEL, NLAYERS))
     savemat(path, out, do_compression=True)
     print(f"  wrote {path}")

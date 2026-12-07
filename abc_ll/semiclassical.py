@@ -1,4 +1,4 @@
-"""ABC trilayer band structure in the form the semiclassical engine consumes.
+"""ABC multilayer band structure in the form the semiclassical engine consumes.
 
 The engine lives in a separate tree (`hofstadter/source_code/semiclassical`),
 where it is driven by a moire bilayer band structure.  Nothing in it is specific
@@ -100,26 +100,9 @@ def vol_M_for(nk1, nk2, dk):
 
 # ------------------------------------------------------- velocity operators
 
-_H_BUILDER = {
-    "two_band_minimal": lambda kx, ky, du, p, xi: bandmod.h_two_band_k(
-        kx, ky, du, p, xi, True),
-    "two_band": lambda kx, ky, du, p, xi: bandmod.h_two_band_k(
-        kx, ky, du, p, xi, False),
-    "six_band_minimal": lambda kx, ky, du, p, xi: bandmod.h_six_band_k(
-        kx, ky, du, p, xi, True),
-    "six_band": lambda kx, ky, du, p, xi: bandmod.h_six_band_k(
-        kx, ky, du, p, xi, False),
-}
-
-
 def hamiltonian(model, kx, ky, du, p: ABCParams, valley=1):
     """The zero-field Hamiltonian of `model`, shape ``(..., nb, nb)`` in eV."""
-    try:
-        build = _H_BUILDER[model]
-    except KeyError:
-        raise ValueError(
-            f"unknown model {model!r}; choose from {sorted(_H_BUILDER)}") from None
-    return build(kx, ky, du, p, valley)
+    return bandmod.build_k(model, kx, ky, du, p, valley)
 
 
 def dH_dk(model, kx, ky, du, p: ABCParams, valley=1, h=None):
@@ -243,7 +226,7 @@ def band_structure(model, du, p: ABCParams, kmax_ev=0.40, nk=400, eta=2e-3,
            # semiclassical.py::_periodic in the engine tree.
            "extended_zone": 1}
 
-    nb_all = 2 if model.startswith("two_band") else 6
+    nb_all = bandmod.models.n_bands(model, p.n_layers)
     if nband_keep is None:
         keep = np.arange(nb_all)
     else:

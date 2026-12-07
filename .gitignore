@@ -1,22 +1,29 @@
-# Generated data: large (ll_vs_nu.mat alone is 75 MB) and fully
-# reproducible from the scripts. Regenerate with:
-#   python3 scripts/dos_map.py
-#   python3 scripts/export_levels.py
-#   python3 scripts/add_cnp_to_mat.py
-data/
+# Generated data: large (one export is 75 MB) and fully reproducible from
+# the scripts. Regenerate with:
+#   python3 scripts/export_for_matlab.py full 6
+#   python3 scripts/export_zerofield.py full 6
+# Created on demand by scripts/_cli.py, so a fresh checkout needs no mkdir.
+/data/
 
 # Generated figures, likewise:
 #   python3 scripts/plot_spectra.py
-#   python3 scripts/dos_map.py
 figures/
 
 __pycache__/
 *.pyc
 .pytest_cache/
 
+# Editor leftovers
+.*.sw?
+*~
+
 # MATLAB
 *.asv
 *.mex*
 slprj/
 _signtest.py
-data/*.log
+/data/*.log
+
+# tests/data/ is NOT generated output -- it holds the committed trilayer
+# regression baseline (59 kB), which is the whole point of the lock.  The
+# patterns above are anchored with a leading slash so they do not swallow it.

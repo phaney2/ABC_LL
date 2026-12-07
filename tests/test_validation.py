@@ -262,8 +262,9 @@ def test_solve_auto_recovers_levels_a_small_basis_loses():
     small = landau.solve_levels("six_band", B, du, P, n_ll=84, valley=-1,
                                 window=window)
     auto = landau.solve_auto("six_band", B, du, P, valley=-1, window=window)
-    assert small.n_dropped > landau.DROP_FLOOR, small.n_dropped
-    assert auto.n_dropped <= landau.DROP_FLOOR, auto.n_dropped
+    floor = landau.drop_floor(P.n_layers)
+    assert small.n_dropped > floor, small.n_dropped
+    assert auto.n_dropped <= floor, auto.n_dropped
     assert len(auto) > len(small) + 20, (len(auto), len(small))
     # and the recovered set is stable in a doubled basis
     landau.solve_auto("six_band", B, du, P, valley=-1, window=window,
@@ -320,7 +321,7 @@ def test_fast_solver_matches_eigenvector_solver():
 def test_only_the_production_model_uses_the_fast_path():
     """Guard the FAST_SAFE rule: elsewhere the truncation artefacts are exact
     zero modes, so matching across basis sizes cannot see them."""
-    assert landau.FAST_SAFE == frozenset({"six_band"})
+    assert landau.FAST_SAFE == frozenset({"full"})
     # the blindness fallback must also fire on its own
     blind = landau.solve_auto("six_band_minimal", 6.0, 0.0, P, valley=+1,
                               window=0.12, fast=True)

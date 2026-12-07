@@ -54,10 +54,10 @@ def test_stencil_matches_analytic_six_band():
         dx, dy = sc.dH_dk("six_band", kx, ky, 0.1, P, valley)
         # H depends on k only through vpi = hbar_v*(xi*kx + i*ky), and linearly,
         # so the derivative is H(k) - H(0) evaluated at a unit step.
-        h0 = bandmod.h_six_band_k(0.0, 0.0, 0.1, P, valley)
+        h0 = bandmod.h_full_k(0.0, 0.0, 0.1, P, valley)
         unit = 1.0 / P.hbar_v
-        ax = (bandmod.h_six_band_k(unit, 0.0, 0.1, P, valley) - h0) / unit
-        ay = (bandmod.h_six_band_k(0.0, unit, 0.1, P, valley) - h0) / unit
+        ax = (bandmod.h_full_k(unit, 0.0, 0.1, P, valley) - h0) / unit
+        ay = (bandmod.h_full_k(0.0, unit, 0.1, P, valley) - h0) / unit
         assert np.abs(dx - ax).max() < 1e-8 * np.abs(ax).max()
         assert np.abs(dy - ay).max() < 1e-8 * np.abs(ay).max()
 

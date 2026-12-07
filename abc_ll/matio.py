@@ -36,22 +36,64 @@ def _cnp(du, p, model):
     return flat.reshape(du.shape)
 
 
-CNP_NOTE = (" Charge neutrality is NOT at E = 0: delta and gamma4 shift it to "
-            "about +6.3 meV at dU = 0. cnp_eV holds it, with the same shape "
-            "as the dU grid. Measure filling from cnp_eV, not from zero.")
+CNP_NOTE = (" Charge neutrality is NOT at E = 0: delta and gamma4 shift it "
+            "off zero (about +6.3 meV at dU = 0 for the trilayer). cnp_eV "
+            "holds it, with the same shape as the dU grid. Measure filling "
+            "from cnp_eV, not from zero.")
+
+#: Appended to every readme.  The layer count drives the array shapes *and*
+#: the filling sequence, and a reader that assumes three of either gets
+#: plausible nonsense rather than an error, so it is spelled out.
+LAYER_NOTE = (
+    " n_layers gives the number of graphene layers: layer-resolved arrays "
+    "are that long, and the Landau-level counting follows from it too. The "
+    "zero-mode multiplet is 4*n_layers-fold (n_layers orbital x 2 spin x 2 "
+    "valley) and straddles neutrality, so the first gap is at "
+    "nu = +-2*n_layers and the sequence runs +-(2*n_layers, 2*n_layers+4, "
+    "...) -- NOT plain multiples of 4, and not the trilayer's +-(6,10,14).")
+
+
+def data_name(kind: str, model: str, n_layers: int, suffix: str = "",
+              ext: str = ".mat") -> str:
+    """Canonical filename for a generated data file.
+
+    ``kind`` is ``levels``, ``dosmap``, ``zerofield`` or ``semiclassical``;
+    ``suffix`` carries anything that makes two files of the same kind
+    different datasets rather than different views of one -- the broadening
+    a DOS map was built at, or a screening factor.
+
+        levels_full_6L.mat
+        dosmap_full_6L_g1meV_s3.5.mat
+
+    The layer count is always in the name.  Two layer counts are completely
+    different physics and must be able to coexist in ``data/``, and a MATLAB
+    script that loads the wrong one gets plausible nonsense rather than an
+    error -- so the count is in the filename *and* inside the file, and the
+    MATLAB side checks they agree.  `matlab/abc_datafile.m` builds the same
+    name; change both together.
+    """
+    return f"{kind}_{model}_{int(n_layers)}L{suffix}{ext}"
 
 
 def param_struct(p: ABCParams) -> dict:
-    """The tight-binding parameter set, as a MATLAB struct."""
+    """The tight-binding parameter set and the stack size, as a struct."""
+    from .params import site_labels
+
+    n = p.n_layers
     return {
         "gamma0": p.gamma0, "gamma1": p.gamma1, "gamma2": p.gamma2,
         "gamma3": p.gamma3, "gamma4": p.gamma4, "delta": p.delta,
         "a_m": p.a, "d0_m": p.d0,
+        "n_layers": n,
+        "n_sites": p.n_sites,
+        "basis": site_labels(n),
         "hbar_v_eV_m": p.hbar_v, "v_ms": p.v_ms,
         "cell_area_m2": p.cell_area,
-        "note": ("ABC trilayer SWMc parameters, eV. Basis (A1,B1,A2,B2,A3,B3); "
-                 "dimers (B1,A2) and (B2,A3); gamma2 couples the vertically "
-                 "aligned A1 and B3 and enters as gamma2/2."),
+        "note": (f"Rhombohedral (ABC) {n}-layer SWMc parameters, eV. Basis "
+                 f"(A1,B1,...,A{n},B{n}); dimers (B(i),A(i+1)); gamma2 "
+                 f"couples the vertically aligned A(i) and B(i+2) and enters "
+                 f"as gamma2/2. Low-energy sites are the chain ends A1 and "
+                 f"B{n}."),
     }
 
 
@@ -65,6 +107,24 @@ def gate_struct(gate) -> dict:
         "note": ("Single back gate: n = kappa * dU, so density and "
                  "displacement field are locked. dU < 0 is the hole side."),
     }
+
+
+def _check_layers(arr, p, what):
+    """Reject an array whose layer axis is not ``p.n_layers`` long.
+
+    Worth a hard check rather than a comment.  A caller that builds its
+    rows with a hardcoded width produces an array that is the right rank,
+    the right dtype and silently too narrow; `savemat` writes it happily,
+    MATLAB indexes it happily, and the only symptom is that "the top layer"
+    is some middle layer.  That bug shipped once already, in
+    `export_for_matlab.py`'s DOS-map worker.
+    """
+    got = np.shape(arr)[-1]
+    if got != p.n_layers:
+        raise ValueError(
+            f"{what} has {got} layers but params say n_layers={p.n_layers}. "
+            f"A caller is building its rows with a fixed layer count.")
+    return arr
 
 
 def broadening_struct(br) -> dict:
@@ -83,11 +143,11 @@ def save_dos_map(path, B, du, mu, dos, dos_layer, p, gate, broadening, model):
     """Write the (B, dU) DOS map.
 
     Shapes: ``B`` is (nB,), ``du`` is (nU,), ``mu``/``dos`` are (nB, nU),
-    ``dos_layer`` is (nB, nU, 3) ordered bottom, middle, top.
+    ``dos_layer`` is ``(nB, nU, n_layers)`` ordered bottom to top.
     """
     B = np.asarray(B, float)
     du = np.asarray(du, float)
-    dos_layer = np.asarray(dos_layer, float)
+    dos_layer = _check_layers(np.asarray(dos_layer, float), p, 'dos_layer')
     from .dos import moire_cell_area
 
     nphi = NPHI_1T * B[:, None]                     # (nB, 1)
@@ -102,6 +162,7 @@ def save_dos_map(path, B, du, mu, dos, dos_layer, p, gate, broadening, model):
     cnp = _cnp(du, p, model)
     out = {
         "model": model,
+        "n_layers": p.n_layers,
         "B_T": B,
         "dU_eV": du,
         "dU_meV": du * 1e3,
@@ -118,7 +179,7 @@ def save_dos_map(path, B, du, mu, dos, dos_layer, p, gate, broadening, model):
         "dos_cm2_eV": np.asarray(dos) / 1e4,
         "dos_layer_m2_eV": dos_layer,
         "dos_layer_cm2_eV": dos_layer / 1e4,
-        "top_fraction": np.divide(dos_layer[..., 2], total,
+        "top_fraction": np.divide(dos_layer[..., -1], total,
                                   out=np.full_like(total, np.nan),
                                   where=total > 0),
         "params": param_struct(p),
@@ -134,19 +195,20 @@ def save_dos_map(path, B, du, mu, dos, dos_layer, p, gate, broadening, model):
             "mu_eV": "eV, chemical potential, absolute (neutrality = cnp_eV)",
             "cnp_eV": "eV, charge-neutrality energy at each dU -- not zero",
             "dos_m2_eV": "states m^-2 eV^-1, both valleys, spin included",
-            "dos_layer_m2_eV": "same, resolved by layer [bottom, middle, top]",
-            "top_fraction": "dos_layer(:,:,3) ./ dos, dimensionless",
+            "dos_layer_m2_eV": "same, resolved by layer, bottom first; "
+                               "size n_layers along dim 3",
+            "top_fraction": "dos_layer(:,:,n_layers) ./ dos, dimensionless",
         },
         "readme": (
-            "ABC (rhombohedral) trilayer graphene Landau-level DOS at the "
-            "Fermi level, over magnetic field B and interlayer potential "
-            "difference dU. Single back gate, so n = kappa*dU is locked to "
-            "dU and does not change with B; the chemical potential moves "
-            "instead. Lines of constant nu are therefore straight lines "
-            "through the origin of the (B, dU) plane. Layers are ordered "
-            "[bottom, middle, top]; the top layer sits at u3 = +dU/2. "
-            "Index order is (B, dU) and (B, dU, layer). Single-particle, "
-            "no interactions, no moire band folding." + CNP_NOTE),
+            f"ABC (rhombohedral) {p.n_layers}-layer graphene Landau-level "
+            "DOS at the Fermi level, over magnetic field B and interlayer "
+            "potential difference dU. Single back gate, so n = kappa*dU is "
+            "locked to dU and does not change with B; the chemical potential "
+            "moves instead. Lines of constant nu are therefore straight "
+            "lines through the origin of the (B, dU) plane. Layers are "
+            "ordered bottom to top; the top layer sits at +dU/2. Index "
+            "order is (B, dU) and (B, dU, layer). Single-particle, no "
+            "interactions, no moire band folding." + CNP_NOTE + LAYER_NOTE),
     }
     savemat(str(path), out, do_compression=True)
     return path
@@ -168,18 +230,20 @@ def save_levels_nu(path, B, nu, du2d, levels, layer_weight, valley, p, gate,
     nmax = int(counts.max()) if counts.size else 0
 
     E = np.full((nB, nN, nmax), np.nan)
-    W = np.full((nB, nN, nmax, 3), np.nan)
+    W = np.full((nB, nN, nmax, p.n_layers), np.nan)
     V = np.full((nB, nN, nmax), np.nan)
     for i in range(nB):
         for j in range(nN):
             k = counts[i, j]
             E[i, j, :k] = levels[i][j]
-            W[i, j, :k, :] = layer_weight[i][j]
+            W[i, j, :k, :] = _check_layers(layer_weight[i][j], p,
+                                           'layer_weight')
             V[i, j, :k] = valley[i][j]
 
     cnp = _cnp(du2d, p, model)
     out = {
         "model": model,
+        "n_layers": p.n_layers,
         "B_T": B,
         "nu": nu,
         "dU_eV": du2d,
@@ -204,14 +268,16 @@ def save_levels_nu(path, B, nu, du2d, levels, layer_weight, valley, p, gate,
             "n_levels": "valid entries along dim 3 at each (B, nu)",
         },
         "readme": (
-            "Landau levels of ABC trilayer graphene on a (B, filling) grid. "
+            f"Landau levels of ABC {p.n_layers}-layer graphene on a "
+            "(B, filling) grid. "
             "Single back gate, so dU is set by nu and B via "
             "dU = nu*(e*B/h)/kappa and varies across the grid -- see dU_eV. "
             "Both valleys merged and sorted by energy, NaN-padded along dim 3 "
             "to the maximum level count; use n_levels. layer_weight is the "
-            "fraction on [bottom, middle, top] and valley is +1 for K, -1 for "
-            "K'. No broadening is applied here: build the DOS in MATLAB so "
-            "the linewidth stays a free parameter." + CNP_NOTE + " " + note),
+            "fraction on each layer, bottom first, and valley is +1 for K, "
+            "-1 for K'. No broadening is applied here: build the DOS in "
+            "MATLAB so the linewidth stays a free parameter."
+            + CNP_NOTE + LAYER_NOTE + " " + note),
     }
     savemat(str(path), out, do_compression=True)
     return path
@@ -222,9 +288,9 @@ def save_levels(path, B, du, levels, layer_weight, p, model, extra=None,
     """Write raw Landau levels on a (B, dU) grid, NaN-padded.
 
     ``levels`` is a nested list indexed ``[iB][iU]`` of 1-D energy arrays
-    (any lengths); ``layer_weight`` the matching ``(n_lev, 3)`` arrays, or
-    ``None``.  They are packed into ``(nB, nU, n_max)`` and
-    ``(nB, nU, n_max, 3)`` arrays padded with NaN, with ``n_levels``
+    (any lengths); ``layer_weight`` the matching ``(n_lev, n_layers)``
+    arrays, or ``None``.  They are packed into ``(nB, nU, n_max)`` and
+    ``(nB, nU, n_max, n_layers)`` arrays padded with NaN, with ``n_levels``
     recording the true count at each point.
     """
     B = np.atleast_1d(np.asarray(B, float))
@@ -235,17 +301,20 @@ def save_levels(path, B, du, levels, layer_weight, p, model, extra=None,
     nmax = int(counts.max()) if counts.size else 0
 
     E = np.full((nB, nU, nmax), np.nan)
-    W = np.full((nB, nU, nmax, 3), np.nan) if layer_weight is not None else None
+    W = (np.full((nB, nU, nmax, p.n_layers), np.nan)
+         if layer_weight is not None else None)
     for i in range(nB):
         for j in range(nU):
             k = counts[i, j]
             E[i, j, :k] = levels[i][j]
             if W is not None:
-                W[i, j, :k, :] = layer_weight[i][j]
+                W[i, j, :k, :] = _check_layers(layer_weight[i][j], p,
+                                           'layer_weight')
 
     cnp = _cnp(du, p, model)
     out = {
         "model": model,
+        "n_layers": p.n_layers,
         "B_T": B,
         "dU_eV": du,
         "dU_meV": du * 1e3,
@@ -261,20 +330,26 @@ def save_levels(path, B, du, levels, layer_weight, p, model, extra=None,
             "n_levels": "number of valid entries along dim 3 at each (B, dU)",
         },
         "readme": (
-            "Landau levels of ABC trilayer graphene on a (B, dU) grid, both "
-            "valleys merged and sorted by energy, NaN-padded along the third "
-            "dimension to the maximum level count. Use n_levels to find the "
-            "valid entries. layer_weight, if present, is the fraction of "
-            "each level on [bottom, middle, top]; rows sum to 1." + CNP_NOTE),
+            f"Landau levels of ABC {p.n_layers}-layer graphene on a (B, dU) "
+            "grid, both valleys merged and sorted by energy, NaN-padded "
+            "along the third dimension to the maximum level count. Use "
+            "n_levels to find the valid entries. layer_weight, if present, "
+            "is the fraction of each level on each layer, bottom first; rows "
+            "sum to 1." + CNP_NOTE + LAYER_NOTE),
     }
     if W is not None:
         out["layer_weight"] = W
     if gate is not None:
+        from .dos import moire_cell_area
+
         # lets the reader turn dU into density, gate voltage and filling
         out["gate"] = gate_struct(gate)
         out["n_m2"] = gate.density(du)
         out["n_cm2"] = gate.density(du) / 1e4
-        out["filling_moire"] = 4.0 * np.asarray(du, float) / gate.du_max
+        # density * cell area, matching save_dos_map.  Identical to the old
+        # 4*du/du_max for the bare lever arm, but that hardcoded 4 silently
+        # ignored a screened gate, where the end point is 4*SCREENING.
+        out["filling_moire"] = gate.density(du) * moire_cell_area()
     if extra:
         out.update(extra)
     savemat(str(path), out, do_compression=True)

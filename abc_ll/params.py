@@ -1,4 +1,8 @@
-"""Continuum-model parameters for ABC (rhombohedral) trilayer graphene.
+"""Continuum-model parameters for ABC (rhombohedral) multilayer graphene.
+
+The number of layers ``N`` is a free parameter, carried on
+:class:`ABCParams` as ``n_layers`` and defaulting to 3.  Build a six-layer
+parameter set with ``DEFAULT.with_(n_layers=6)``.
 
 Conventions used throughout this package
 ----------------------------------------
@@ -7,17 +11,30 @@ Conventions used throughout this package
   the combination ``hbar*v = (sqrt(3)/2) * a * gamma0``  [eV m], which divided
   by the magnetic length gives the Landau-level energy scale.
 * **Lengths are in metres**, densities in m^-2 (helpers convert to cm^-2).
-* **Sublattice basis** is ``(A1, B1, A2, B2, A3, B3)``.
-* ABC stacking: layer 2 is displaced from layer 1 by one bond vector, layer 3
-  by two.  Hence the *dimer* pairs are (B1, A2) and (B2, A3), the low-energy
-  sites are A1 and B3, and A1 sits directly below B3 -- that vertical pair is
-  the one coupled by ``gamma2``.  (There is no ``gamma5`` in ABC: unlike ABA,
-  no A-A pair is vertically aligned across layers 1 and 3.)
+* **Sublattice basis** is ``(A1, B1, A2, B2, ..., AN, BN)`` -- layer-major,
+  A before B.  See :func:`site_labels`.
+* Rhombohedral stacking: each layer is displaced from the one below it by one
+  bond vector, so ``A(i+1)`` sits directly above ``B(i)``.  Hence the *dimer*
+  pairs are ``(B1, A2), (B2, A3), ..., (B(N-1), AN)``, the low-energy sites
+  are the two chain ends ``A1`` and ``BN``, and ``A(i)`` sits directly below
+  ``B(i+2)`` -- those vertical pairs are the ones coupled by ``gamma2``.
+
+  At ``N = 3`` the single gamma2 pair is ``A1-B3``, which is exactly the pair
+  of low-energy sites, which is why gamma2 splits the cubic band touching
+  into separate Dirac points at the ~10 meV scale.  **That is special to the
+  trilayer.**  For ``N > 3``, gamma2 never directly connects ``A1`` to
+  ``BN``, so it reaches the low-energy pair only at high order and the Dirac
+  splitting is not the dominant low-energy structure any more.
+* **Not modelled:** for ``N >= 4`` layer ``i+3`` sits directly above layer
+  ``i`` (rhombohedral stacking has period 3), so ``A(i)/A(i+3)`` and
+  ``B(i)/B(i+3)`` are genuinely vertically aligned -- the graphite gamma5-like
+  couplings.  Standard rhombohedral continuum models drop them and so do we.
 * **Valley** ``xi = +1`` is K, ``xi = -1`` is K'.  We define the momentum
   operator ``pi = xi * pi_x + i * pi_y`` with ``pi_vec = p_vec + e A_vec``.
-* **Layer potentials** for a linear potential drop are
-  ``(u1, u2, u3) = (-du/2, 0, +du/2)`` where ``du = u3 - u1`` is the total
-  interlayer potential difference (the quantity the user caps at 0.2 eV).
+* **Layer potentials** for a linear potential drop are evenly spaced and
+  centred on zero -- see :func:`layer_potentials`.  At ``N = 3`` that is
+  ``(-du/2, 0, +du/2)``, where ``du = uN - u1`` is the total interlayer
+  potential difference (the quantity the user caps at 0.2 eV).
 """
 
 from __future__ import annotations
@@ -56,27 +73,39 @@ def to_m2(n_cm2):
 
 @dataclass(frozen=True)
 class ABCParams:
-    """Slonczewski-Weiss-McClure style hopping parameters (eV) for ABC TLG.
+    """Slonczewski-Weiss-McClure hoppings (eV) plus the stack size.
 
     Defaults are the Koshino-McCann trilayer set, which is the one most
-    commonly used for rhombohedral trilayer continuum calculations.
+    commonly used for rhombohedral continuum calculations.  The hoppings are
+    local -- intralayer, nearest-layer or next-nearest-layer -- so the same
+    set is used unchanged at any ``n_layers``.
 
     Attributes
     ----------
     gamma0 : nearest-neighbour intralayer hopping.
-    gamma1 : vertical dimer coupling, B1-A2 and B2-A3.
-    gamma2 : coupling between the vertically aligned A1 and B3 sites.  Enters
-             the Hamiltonian as ``gamma2 / 2`` (standard SWMc convention).
-             Negative by convention; sets the ~10 meV scale on which the cubic
-             band touching splits into separate Dirac points.
+    gamma1 : vertical dimer coupling, ``B(i)-A(i+1)``.
+    gamma2 : coupling between the vertically aligned ``A(i)`` and ``B(i+2)``
+             sites.  Enters the Hamiltonian as ``gamma2 / 2`` (standard SWMc
+             convention).  Negative by convention.  At ``n_layers = 3`` this
+             is the single pair ``A1-B3``, i.e. the two low-energy sites, and
+             it sets the ~10 meV scale on which the cubic band touching
+             splits into separate Dirac points; at larger ``n_layers`` it no
+             longer connects the low-energy sites directly.
     gamma3 : skew interlayer coupling between the two *non-dimer* sites of a
-             neighbouring layer pair (A1-B2 and A2-B3).  Trigonal warping.
-    gamma4 : skew interlayer coupling A1-A2, B1-B2, A2-A3, B2-B3.  Breaks
-             electron-hole symmetry.
-    delta  : on-site energy of the dimer sites (B1, A2, B2, A3) relative to the
-             non-dimer sites (A1, B3).
+             neighbouring layer pair, ``A(i)-B(i+1)``.  Trigonal warping.
+    gamma4 : skew interlayer coupling ``A(i)-A(i+1)`` and ``B(i)-B(i+1)``.
+             Breaks electron-hole symmetry.
+    delta  : on-site energy of the dimer sites -- every site except the two
+             chain ends ``A1`` and ``BN``.
     a      : graphene lattice constant [m].
     d0     : interlayer spacing [m] (only used for electrostatics helpers).
+    n_layers : number of graphene layers in the rhombohedral stack.  Not a
+             hopping parameter, but it rides along here because every
+             function in the package already threads an ``ABCParams`` through,
+             which is what makes the layer count a free parameter rather than
+             an argument on two dozen signatures.  ``n_layers = 1`` is
+             monolayer graphene and ``n_layers = 2`` is Bernal bilayer; both
+             fall out of the general builders and are used as exact checks.
     """
 
     gamma0: float = 3.16
@@ -87,8 +116,19 @@ class ABCParams:
     delta: float = 0.0366
     a: float = 0.246e-9
     d0: float = 0.335e-9
+    n_layers: int = 3
+
+    def __post_init__(self):
+        if int(self.n_layers) != self.n_layers or self.n_layers < 1:
+            raise ValueError(
+                f"n_layers must be a positive integer, got {self.n_layers!r}")
 
     # ---------------------------------------------------------- derived
+    @property
+    def n_sites(self) -> int:
+        """Size of the full sublattice basis, ``2 * n_layers``."""
+        return 2 * self.n_layers
+
     @property
     def hbar_v(self) -> float:
         """hbar * v_F  [eV m].  v = sqrt(3) a gamma0 / (2 hbar)."""
@@ -112,9 +152,17 @@ class ABCParams:
         """
         return np.sqrt(2.0) * self.hbar_v * np.sqrt(np.asarray(B, float)) / LB_1T
 
-    def cubic_coeff(self) -> float:
-        """Coefficient of (hbar v k)^3 in the two-band model: 1 / gamma1^2 [1/eV^2]."""
-        return 1.0 / self.gamma1**2
+    def chiral_coeff(self) -> float:
+        """Coefficient of ``(hbar v k)^N`` in the chiral two-band model.
+
+        ``1 / (-gamma1)^(N-1)``, in eV^(1-N).  The sign comes from N-th order
+        perturbation theory along the dimer chain and is a gauge for the
+        spectrum (a diagonal unitary removes it), but it is kept so the
+        analytic model agrees entry-for-entry with the exact Loewdin folding.
+        At ``N = 3`` this is ``+1/gamma1^2``; at ``N = 2`` it reproduces the
+        textbook bilayer ``-(v pi^dg)^2 / gamma1``.
+        """
+        return 1.0 / (-self.gamma1) ** (self.n_layers - 1)
 
     def with_(self, **kw) -> "ABCParams":
         """Return a copy with some fields replaced."""
@@ -139,18 +187,104 @@ ZHANG2010 = ABCParams(
 DEFAULT = ABCParams()
 
 
-def layer_potentials(du: float):
-    """Linear potential drop across the three layers.
+def layer_potentials(du: float, n_layers: int = 3) -> np.ndarray:
+    """Linear potential drop across ``n_layers`` layers.
 
     Parameters
     ----------
-    du : total interlayer potential difference ``u3 - u1`` in eV.
+    du : total interlayer potential difference ``uN - u1`` in eV.
+    n_layers : number of layers.
 
     Returns
     -------
-    (u1, u2, u3) with the middle layer at zero, so the array is traceless.
+    Array of length ``n_layers``, evenly spaced from ``-du/2`` to ``+du/2``
+    and therefore traceless.  Layer 0 is the bottom, layer ``n_layers - 1``
+    the top.  At ``n_layers = 3`` this is ``(-du/2, 0, +du/2)``, matching the
+    convention the rest of the package was built on.
+
+    A monolayer has no interlayer potential to drop across, so ``n_layers =
+    1`` is only valid at ``du = 0``; anything else raises rather than
+    silently ignoring the field.
     """
-    return -0.5 * du, 0.0, 0.5 * du
+    n = int(n_layers)
+    if n == 1:
+        if du != 0.0:
+            raise ValueError(
+                f"n_layers=1 is a monolayer and has no interlayer potential "
+                f"difference, but du={du} eV was given")
+        return np.zeros(1)
+    return np.linspace(-0.5 * du, 0.5 * du, n)
+
+
+#: Operator each coupling carries, in the notation of the module docstring.
+#: ``"I"`` is the identity (an on-site energy or a momentum-independent
+#: hopping), ``"pi"`` is ``v*pi`` and ``"pid"`` is ``v*pi^dagger``.
+OPS = ("I", "pi", "pid")
+
+
+def stack_couplings(p: "ABCParams", du: float):
+    """Every nonzero matrix element of the rhombohedral stack, once each.
+
+    Returns a list of ``(i, j, kind, coeff)`` with ``i <= j`` -- the upper
+    triangle including the diagonal -- where ``i`` and ``j`` index the
+    sublattice basis of :func:`site_labels` and the matrix element is
+    ``coeff * <operator named by kind>``.  The caller supplies the operator:
+    `bands` uses the complex scalar ``v*pi``, `landau` uses the ladder matrix.
+    That is the point of this function -- the two builders cannot drift apart
+    if they read the same list.
+
+    Pass ``p.minimal()`` to switch off the remote hoppings; the entries are
+    still emitted, with zero coefficients, so the assembled matrix is
+    identical float for float to one built with the terms written out.
+
+    The rules, for layers ``i = 1..N`` (``A(i)`` at basis index ``2(i-1)``,
+    ``B(i)`` at ``2(i-1)+1``):
+
+    ====================  =====================  ===========================
+    element               value                  what it is
+    ====================  =====================  ===========================
+    ``A(i), A(i)``        ``u(i) + delta[i>1]``  on-site; chain ends have no
+    ``B(i), B(i)``        ``u(i) + delta[i<N]``  dimer shift
+    ``A(i), B(i)``        ``v pi^dg``            gamma0, intralayer
+    ``B(i), A(i+1)``      ``gamma1``             the dimer bond
+    ``A(i), A(i+1)``      ``-v4 pi^dg``          gamma4
+    ``B(i), B(i+1)``      ``-v4 pi^dg``          gamma4
+    ``A(i), B(i+1)``      ``v3 pi``              gamma3, trigonal warping
+    ``A(i), B(i+2)``      ``gamma2 / 2``         the vertically aligned pair
+    ====================  =====================  ===========================
+
+    with ``v3 = (gamma3/gamma0) v`` and ``v4 = (gamma4/gamma0) v``.  At
+    ``N = 3`` this reproduces the (A1,B1,A2,B2,A3,B3) matrix the package was
+    originally written around, entry for entry.
+    """
+    n = int(p.n_layers)
+    u = layer_potentials(du, n)
+    v3 = p.gamma3 / p.gamma0
+    v4 = p.gamma4 / p.gamma0
+    out = []
+    for i in range(n):
+        a, b = 2 * i, 2 * i + 1
+        out.append((a, a, "I", u[i] + (p.delta if i > 0 else 0.0)))
+        out.append((b, b, "I", u[i] + (p.delta if i < n - 1 else 0.0)))
+        out.append((a, b, "pid", 1.0))
+        if i + 1 < n:
+            out.append((b, a + 2, "I", p.gamma1))
+            out.append((a, a + 2, "pid", -v4))
+            out.append((b, b + 2, "pid", -v4))
+            out.append((a, b + 2, "pi", v3))
+        if i + 2 < n:
+            out.append((a, 2 * (i + 2) + 1, "I", 0.5 * p.gamma2))
+    return out
+
+
+def site_labels(n_layers: int = 3) -> list[str]:
+    """Sublattice basis labels, ``['A1', 'B1', 'A2', 'B2', ...]``.
+
+    Layer-major with A before B, which is the ordering every Hamiltonian
+    builder in the package uses.  Site index ``s`` belongs to layer
+    ``s // 2`` and is sublattice A for even ``s``, B for odd.
+    """
+    return [f"{ab}{i+1}" for i in range(int(n_layers)) for ab in ("A", "B")]
 
 
 def nphi(B):

@@ -129,6 +129,15 @@ Working and tested: 201 tests, in four files.
 * `tests/test_semiclassical.py` -- the Onsager route, including the two
   settled conventions (`Bmultiplier = 1`, `vol_M`).
 
+**`201 passed` is the number with the semiclassical engine present.
+Without it you get `195 passed, 6 skipped`, in about a minute instead of
+four, and that is correct, not a failure.**  The engine is an external
+tree (see [Semiclassical Onsager fan](#semiclassical-onsager-fan)); nothing
+in this repository ships it, `abc_ll/semiclassical.py` looks for it at
+`ABC_SEMICLASSICAL_DIR`, and the six tests that need it skip with a
+message naming the path they wanted.  Everything else -- the Landau
+solver, the DOS stage, the exporters -- is self-contained.
+
 `data/` and `figures/` are gitignored -- large (one export is 75 MB) and
 fully reproducible.  The export pipeline writes the charge-neutrality
 energy (`cnp_eV`) itself, so a run from a clean checkout needs no extra
@@ -663,7 +672,9 @@ otherwise driven by a moire bilayer.  Nothing in that tree is modified --
 `abc_ll.semiclassical.engine()` imports `isoenergy.get_energy_resolved_data`
 and `onsager.onsager_fan_band` and calls them directly, which is its documented
 post-processing API.  Point `ABC_SEMICLASSICAL_DIR` elsewhere if the engine
-moves.
+moves -- its default is one machine's local path, so **on any other machine
+this section needs that variable set**, and without it the exporter raises
+and the six tests that use it skip.
 
 ```
 python3 scripts/export_semiclassical.py full 3     # -> data/semiclassical_full_3L.mat

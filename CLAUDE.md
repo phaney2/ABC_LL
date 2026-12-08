@@ -148,8 +148,10 @@ Data filenames always carry the layer count — `levels_full_6L.mat`,
 and `abc_datafile.m` checks they agree.
 
 **Open issue — semiclassical conduction band.** `scripts/export_semiclassical.py`
-feeds the ABC bands to the orbit-area/Onsager engine in
-`hofstadter/source_code/semiclassical` (imported, never modified). It matches
+feeds the ABC bands to the orbit-area/Onsager engine — the `semiclassical`
+directory of the Hofstadter repo, located via `$ABC_SEMICLASSICAL_DIR` or, if
+that is unset, a sibling checkout at `../Hofstadter/semiclassical` (imported,
+never modified; see `abc_ll/semiclassical.py`). It matches
 the exact levels well on the valence side of every model and poorly on the
 conduction side. `NOTES_semiclassical_sign.md` records what has been ruled out:
 Oz, Lz, dL/dmu, the orbit areas and `Bmultiplier` are all verified correct, so

@@ -40,12 +40,17 @@ import numpy as np
 from . import bands as bandmod
 from .params import ABCParams
 
-#: Where the semiclassical engine lives.  Overridable so the path is not baked
-#: into the repository; only `isoenergy.py` and `onsager.py` are imported, and
-#: neither has any internal dependency.
-ENGINE_DIR = os.environ.get(
-    "ABC_SEMICLASSICAL_DIR",
-    r"C:\Users\phaney\wrk\hofstadter\source_code\semiclassical")
+#: Where the semiclassical engine lives.  Only `isoenergy.py` and `onsager.py`
+#: are imported from it, and neither has any internal dependency.
+#:
+#: Resolved in this order, so that no machine-specific absolute path is baked
+#: into the repository:
+#:   1. ``$ABC_SEMICLASSICAL_DIR``
+#:   2. a sibling checkout of the Hofstadter repo, ``../Hofstadter/semiclassical``
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_SIBLING_ENGINE = os.path.join(os.path.dirname(_REPO_ROOT),
+                               "Hofstadter", "semiclassical")
+ENGINE_DIR = os.environ.get("ABC_SEMICLASSICAL_DIR", _SIBLING_ENGINE)
 
 #: Landau-level counting: the engine is per-valley and spinless, so a level
 #: holds e*B/h states and the spin factor is applied only when a DOS is built.
@@ -57,11 +62,15 @@ def engine():
 
     Returns ``(get_energy_resolved_data, onsager_fan_band, isoenergy_areas)``.
     """
-    if not os.path.isdir(ENGINE_DIR):
+    missing = [n for n in ("isoenergy.py", "onsager.py")
+               if not os.path.isfile(os.path.join(ENGINE_DIR, n))]
+    if missing:
         raise RuntimeError(
-            f"semiclassical engine not found at {ENGINE_DIR!r}.  Set "
-            "ABC_SEMICLASSICAL_DIR to the directory holding isoenergy.py and "
-            "onsager.py (hofstadter/source_code/semiclassical).")
+            f"semiclassical engine not usable at {ENGINE_DIR!r} "
+            f"({'directory does not exist' if not os.path.isdir(ENGINE_DIR) else 'missing ' + ', '.join(missing)})."
+            "  Set ABC_SEMICLASSICAL_DIR to the directory holding isoenergy.py"
+            " and onsager.py -- the 'semiclassical' directory of the Hofstadter"
+            f" repo.  Default if unset: {_SIBLING_ENGINE!r}.")
     if ENGINE_DIR not in sys.path:
         sys.path.insert(0, ENGINE_DIR)
     from isoenergy import get_energy_resolved_data, isoenergy_areas

@@ -5,6 +5,18 @@
 > builds the name and checks it against the `n_layers` inside the file.
 > Scripts that were not generalised are in `matlab/trilayer_only/`.
 
+> **Where the data is.** All four live tools load through `abc_datafile.m`,
+> which reads the environment variable `ABC_DATA` and falls back to the
+> repository's own `data/` when it is unset. The Python exporters resolve the
+> same variable, so the two halves cannot drift onto different trees. Set it
+> before starting MATLAB, or from inside:
+> `setenv('ABC_DATA', fullfile(getenv('WRK_DATA'), 'ABC_LL'))`. The paths written
+> `data/...` below mean "whatever `ABC_DATA` resolves to". See README,
+> "Where the data goes".
+>
+> The superseded scripts in `matlab/trilayer_only/` build their own paths and
+> ignore `ABC_DATA`.
+
 Three tools, all reading `.mat` files written by the Python side. They overlap
 deliberately: each answers a different question about the same spectrum.
 
@@ -137,17 +149,31 @@ of B. Curvature in a fan line is a bug, not physics.
 ## Regenerating the data
 
 ```bash
-python3 scripts/export_for_matlab.py full 6       # levels_*.mat + dosmap_*.mat
-python3 scripts/export_zerofield.py full 6        # zerofield_*.mat (slider)
+$PY scripts/export_for_matlab.py full 6       # levels_*.mat + dosmap_*.mat
+$PY scripts/export_zerofield.py full 6        # zerofield_*.mat (slider)
 ```
+
+`$PY` is `.venv\Scripts\python.exe` in the repository root -- there is no
+`python3` on this machine; see README, "The interpreter". Output lands in
+`$ABC_DATA`, or the repository's `data/` if that is unset -- set the same
+value here and in MATLAB or the plots will not find the run.
 
 Model names also accept the short forms. Environment knobs: `BMIN`, `BMAX`,
 `NB`, `NDU`, `NB_MAP`, `NDU_MAP`, `DU_FINE`, `DU_REFINE`, `WINDOW`, `GAMMA0`,
 `SKIP_LEVELS`, `SKIP_MAP`.
 
-**Check `NDU` when regenerating levels.** Its default is lower than the grid
-the current files were built on, so a plain re-run silently coarsens the dU
-axis -- which is the axis `plot_dos_shifted.m` plots against.
+**The two files share one dU axis, by construction.** `plot_abc_slider.m`
+steps one slider index through both, so it compares their dU axes at 1e-9 and
+refuses to run if they differ. Both exporters take the axis from
+`_cli.du_axis`, so they cannot disagree; `NDU` and `DU_REFINE_LEV` in the
+environment override it for both at once. Default is 41 points, a 10 meV base
+step at three layers.
+
+> Fixed, was a real bug: the two scripts used to carry separate `NDU`
+> defaults, 21 in `export_for_matlab.py` against 41 here, so a plain re-run
+> silently coarsened the levels dU axis -- the axis `plot_dos_shifted.m`
+> plots against -- and the slider then refused the pair.
+> `tests/test_export_grids.py` pins it.
 
 Map filenames carry the linewidth (`dosmap_full_3L_g0.2meV.mat`) because the
 map is pre-broadened and is meaningless without knowing the gamma it was built

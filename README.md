@@ -16,8 +16,11 @@ lv = landau.solve_auto('full', 8.0, 0.1, P6, valley=+1, window=0.12)
 and on the command line as a second argument or `NLAYERS`:
 
 ```
-python3 scripts/export_for_matlab.py full 6
+$PY scripts/export_for_matlab.py full 6
 ```
+
+(`$PY` is the repository's own interpreter -- see
+[The interpreter](#the-interpreter); there is no `python3` on this machine.)
 
 `n_layers = 1` is monolayer graphene and `n_layers = 2` is Bernal bilayer;
 both fall out of the same builders and are used as exact tests.  See
@@ -51,33 +54,107 @@ records the one open issue.
 ## Running it
 
 Python 3.13 with **numpy, scipy and matplotlib** -- nothing else, no
-packaging step:
+packaging step.  `scipy` is not optional: `scipy.linalg.eig_banded` is the
+solver and `scipy.io` writes the exports.
 
-```
-python3 -m pip install numpy scipy matplotlib
+### The interpreter
+
+On the Windows workstation there is **no working `python3` or `python` on
+PATH** -- the Store stub shadows everything, see the machine-wide
+`CLAUDE.md` section 3.  Use the virtualenv in the repository root,
+referred to below as `$PY`.  It is repository-relative, so nothing here
+names a machine:
+
+```bash
+# bash, from the repository root
+PY="$PWD/.venv/Scripts/python.exe"        # Windows
+PY="$PWD/.venv/bin/python"                # Linux (cluster, WSL2)
+$PY scripts/export_for_matlab.py full 6
 ```
 
-`scipy` is not optional: `scipy.linalg.eig_banded` is the solver and
-`scipy.io` writes the exports.  Scripts and tests insert the repository root
-on `sys.path` themselves, so they run from any working directory.
-`data/` and `figures/` are created on demand.
+```powershell
+# PowerShell, from the repository root
+$PY = ".\.venv\Scripts\python.exe"
+& $PY scripts\export_for_matlab.py full 6
+```
+
+Or activate it once and just say `python`, which is the same thing with
+less typing:
+
+```powershell
+.\.venv\Scripts\Activate.ps1      # source .venv/bin/activate on Linux
+python scripts/export_for_matlab.py full 6
+```
+
+The Windows venv is Python 3.13.18 with numpy 2.5.5, scipy 1.18.1 and
+matplotlib 3.11.2.  There is no `pyproject.toml` yet, so `uv run` will not
+find it.
+
+Every setting below the model and layer count is passed as an environment
+variable, and the examples use the `VAR=value cmd` prefix form, which is
+**bash only**.  In PowerShell set them first (`$env:NB = 4`) and remember to
+clear them afterwards -- they persist for the rest of the session.
+
+Scripts and tests insert the repository root on `sys.path` themselves, so
+they run from any working directory.  The output directories are created on
+demand.
+
+### Where the data goes: `ABC_DATA`
+
+**Every generated `.mat` goes to `$ABC_DATA` if that is set in the
+environment, and to the repository's own `data/` if it is not.**  Both
+halves of the pipeline resolve the same variable -- `scripts/_cli.py` on
+the Python side, `matlab/abc_datafile.m` on the MATLAB side -- so the
+exporters and the plotting tools cannot drift onto different trees.  It is
+read at process start, so set it before launching MATLAB, or from inside
+with `setenv`.
+
+```bash
+export ABC_DATA="$WRK_DATA/ABC_LL"                 # bash
+```
+```powershell
+$env:ABC_DATA = "$env:WRK_DATA\ABC_LL"             # PowerShell
+```
+```matlab
+setenv('ABC_DATA', fullfile(getenv('WRK_DATA'), 'ABC_LL'))   % MATLAB
+```
+
+This is what keeps generated data out of the source tree, which is the
+machine-wide layout rule (`wrk/CLAUDE.md` section 7): code under
+`projects/`, generated data under `data/`, and **no literal absolute path
+anywhere in the repository**.  `$WRK_DATA` is already set on the
+workstation, and setting it is the only thing that has to change to run
+this on the cluster or under WSL2.
+
+Filenames already carry the model and the layer count
+(`levels_full_6L.mat`), so **one directory holds every stack** and there is
+no need to separate three- and six-layer output.  If you want runs kept
+apart anyway -- two grids, two broadenings -- point `ABC_DATA` at a
+subdirectory for the run; nothing else changes.
+
+Two things this does *not* cover.  `figures/` from `plot_spectra.py` still
+lands in the repository, and the superseded scripts in
+`matlab/trilayer_only/` build their own paths and ignore `ABC_DATA`; both
+are left as they are deliberately.
+
+### Order to run things in
 
 Start with the tests (about 4.5 minutes, or 1 minute without the
 semiclassical engine -- see [Status](#status)):
 
 ```
-python3 -m pytest tests -q
+$PY -m pytest tests -q
 ```
 
 Then, cheapest first:
 
 ```
-python3 scripts/calibrate_truncation.py            # artefact counts vs N
-python3 scripts/time_one_point.py full 6           # cost, before a big grid
-python3 scripts/compare_models.py                  # model-error tables
-python3 scripts/plot_spectra.py                    # Landau fans -> figures/
-python3 scripts/export_for_matlab.py full 6        # levels + DOS map -> .mat
-python3 scripts/export_zerofield.py full 6         # companion zero-field file
+$PY scripts/calibrate_truncation.py            # artefact counts vs N
+$PY scripts/time_one_point.py full 6           # cost, before a big grid
+$PY scripts/compare_models.py                  # model-error tables
+$PY scripts/plot_spectra.py                    # Landau fans -> figures/
+$PY scripts/export_for_matlab.py full 6        # levels + DOS map -> .mat
+$PY scripts/export_zerofield.py full 6         # companion zero-field file
 ```
 
 The last two are the long ones -- see [Cost](#layer-count) and measure with
@@ -96,22 +173,55 @@ environment variable; these are the ones worth knowing:
 | | |
 |---|---|
 | `BMIN`, `BMAX`, `NB`, `NB_MAP` | field axis.  **`BMIN` is the big cost lever** -- the low-field end dominates completely |
-| `NDU`, `NDU_MAP`, `DU_FINE`, `DU_REFINE` | gate axis, refined near neutrality |
+| `NDU`, `DU_REFINE_LEV` | the dU axis of the levels **and** zero-field files, which is one shared axis -- see [The shared dU axis](#the-shared-du-axis).  Default 41 points, 10 meV base step at N = 3 |
+| `NDU_MAP`, `DU_FINE`, `DU_REFINE` | the DOS map's own, finer dU axis, refined near neutrality |
 | `WINDOW` | retained energy window, eV.  The other big lever |
 | `GAMMA0`, `SCALING`, `LINESHAPE` | broadening for the DOS map (baked into that file, unlike the levels file) |
 | `SCREENING` | gate-axis fudge factor; tags the filename |
 | `SKIP_LEVELS`, `SKIP_MAP` | run half of `export_for_matlab.py` -- how to smoke-test it cheaply |
+| `ABC_DATA` | where generated `.mat` files are written and read; see [Where the data goes](#where-the-data-goes-abc_data).  Not per-script -- the MATLAB side reads it too |
 
 Each script's docstring lists its own full set.  A fast end-to-end check of
 the six-layer pipeline -- tiny grid, high field, both products -- which
 writes real `.mat` files in well under a minute:
 
 ```
-NB=4 NDU=3 NB_MAP=3 NDU_MAP=3 BMIN=8 python3 scripts/export_for_matlab.py full 6
+NB=4 NDU=3 NB_MAP=3 NDU_MAP=3 BMIN=8 $PY scripts/export_for_matlab.py full 6
 ```
 
 Delete the two files it writes afterwards, or leave them: the real run
 overwrites them, since the filename does not record the grid.
+
+### Watching a long run
+
+A six-layer export runs for hours.  Every solve loop prints a line each
+**5% of the work done** -- twenty lines per job, whatever its size -- and
+each serial phase announces itself:
+
+```
+    levels 18750/75000 ( 25.0%)  elapsed 0:31:04  eta 1:33:12
+    [15:52:11] solve finished; assembling arrays (single-threaded from here)
+    [15:58:40] writing .../levels_full_6L.mat (up to 284 levels per point)
+```
+
+The unit is the loop's own iteration count, so the percentage is real
+rather than a guess from a clock: the flattened `(B, dU)` grid for the
+levels and DOS-map exports -- field outermost, dU inner -- and the dU
+axis for the zero-field one.  There is **no setting** for this; it is not
+a physics parameter and no two runs should differ by it.
+
+Two things to know before concluding a run has died:
+
+* **The ETA is pessimistic early.**  The field axis is outermost and its
+  low-field end costs far more per point, so the rate climbs as it goes.
+  The percentage is exact; only the ETA drifts.
+* **The tail is single-threaded and can last many minutes.**  When the
+  pool shuts down the worker processes *disappear* and the machine drops
+  to one busy core, while array assembly and `savemat` of a several
+  hundred MB file run to completion.  An empty process table and ~2% CPU
+  at that stage are normal, not a hang -- the `[hh:mm:ss]` markers above
+  are there so you do not have to guess.  A run was once killed two hours
+  in for exactly this misreading.
 
 ## Status
 
@@ -264,7 +374,7 @@ as `k^N`, so a fixed window holds more levels and the basis grows.  Measure
 before launching a grid:
 
 ```
-python3 -u scripts/time_one_point.py full 6
+$PY -u scripts/time_one_point.py full 6
 ```
 
 Measured on a 28-core machine, `|E| < 160 meV`, `dU = 100 meV`:
@@ -574,6 +684,15 @@ conduction side regardless and simply could not find the Fermi level for
 Python source.  `scipy.io.savemat` preserves shape, so a `(nB, nU)` array
 reads as `nB x nU` in MATLAB.
 
+Both sides find the directory the same way, through `ABC_DATA` -- see
+[Where the data goes](#where-the-data-goes-abc_data).  If `abc_datafile.m`
+reports a file missing it prints the directory it looked in and whether
+that came from `ABC_DATA` or the fallback, because with a configurable
+location "not found" is as often the wrong tree as a missing run.  It also
+prints the generating command with **absolute paths, runnable as shown** --
+no `python3`, no `$PY` placeholder.  Neither of those is a command on this
+machine, and both have been pasted into a prompt and failed.
+
 Filenames always carry the layer count, built by `matio.data_name` on the
 Python side and `matlab/abc_datafile.m` on the MATLAB side -- change both
 together:
@@ -596,6 +715,32 @@ trilayer produces a plot that looks reasonable and is wrong.
   bottom to top, `top_fraction`).
 * `scripts/export_zerofield.py` writes the companion `zerofield_*` on the
   same dU grid, so a slider index selects the same physical point in both.
+
+### The shared dU axis
+
+`plot_abc_slider.m` puts `levels_*` and `zerofield_*` side by side and steps
+one slider index through both, so it compares their dU axes at 1e-9 and
+refuses to run if they differ.  That makes the axis a *shared* quantity, not
+a per-script setting.
+
+It is defined once, in `_cli.du_axis`, and both exporters call it.  41 points
+spanning `+-du_max`, a 10 meV base step at `N = 3`.  `NDU` and
+`DU_REFINE_LEV` override it for both at once; the DOS map is separate and
+keeps its own `NDU_MAP` / `DU_REFINE`, because its base step is 6x finer.
+
+> This was broken.  The two scripts each carried their own `NDU` default --
+> 21 in the levels exporter against 41 in the zero-field one -- so running
+> both at their defaults produced a pair the slider rejected, and also
+> silently halved the resolution of the axis `plot_dos_shifted.m` plots
+> against.  `gate_axis` had already centralised `du_max` and `du_fine` for
+> exactly this reason; `NDU` was the one that got left behind.
+> `tests/test_export_grids.py` now asserts the two axes are bit-identical,
+> at three layer counts and under overrides.
+>
+> **Any `levels_*.mat` generated before this fix is on the old 21-point
+> axis** and will not pair with a new zero-field file.  Regenerating just
+> the levels half is cheap -- `SKIP_MAP=1` skips the DOS map, which is ~90%
+> of the runtime.
 
 Valleys are merged and sorted by energy in the level exports; use `valley` to
 separate them again.
@@ -729,8 +874,8 @@ this section needs that variable set**, and without it the exporter raises
 and the six tests that use it skip.
 
 ```
-python3 scripts/export_semiclassical.py full 3     # -> data/semiclassical_full_3L.mat
-python3 scripts/trilayer_only/compare_semiclassical.py six_band
+$PY scripts/export_semiclassical.py full 3     # -> data/semiclassical_full_3L.mat
+$PY scripts/trilayer_only/compare_semiclassical.py six_band
 matlab -batch "addpath('matlab/trilayer_only'); plot_semiclassical"
 ```
 

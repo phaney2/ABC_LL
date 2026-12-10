@@ -1,12 +1,15 @@
-# Generated data: large (one export is 75 MB) and fully reproducible from
-# the scripts. Regenerate with:
-#   python3 scripts/export_for_matlab.py full 6
-#   python3 scripts/export_zerofield.py full 6
+# Generated data: large (a dense six-layer levels file is ~170 MB) and fully
+# reproducible from the scripts. Regenerate with:
+#   $PY scripts/export_for_matlab.py full 6
+#   $PY scripts/export_zerofield.py full 6
+# where $PY is the repo's own .venv -- see README, "The interpreter".
 # Created on demand by scripts/_cli.py, so a fresh checkout needs no mkdir.
+# This is only the FALLBACK location: $ABC_DATA overrides it, and pointing
+# that outside the repository is the intended setup.
 /data/
 
 # Generated figures, likewise:
-#   python3 scripts/plot_spectra.py
+#   $PY scripts/plot_spectra.py
 figures/
 
 __pycache__/

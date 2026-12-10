@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -25,11 +26,19 @@ from abc_ll import dos, models  # noqa: E402
 from abc_ll.params import DEFAULT  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-#: Output directory for every export.  Created on import, because `data/` is
-#: gitignored and so absent from a fresh checkout -- an exporter that only
-#: found out at its closing `savemat` would throw away the whole grid it had
-#: just spent hours computing.
-CACHE = os.path.join(HERE, "data")
+#: Output directory for every export.  ``ABC_DATA`` in the environment wins;
+#: otherwise the repository's own ``data/``.
+#:
+#: The environment variable is the whole point: generated data is meant to
+#: live outside the repository (see the machine-wide CLAUDE.md), and the
+#: MATLAB side resolves the *same* variable in ``matlab/abc_datafile.m``, so
+#: the two halves of the pipeline cannot end up reading and writing
+#: different trees.  Change both together.
+#:
+#: Created on import, because the directory is absent from a fresh checkout
+#: -- an exporter that only found out at its closing `savemat` would throw
+#: away the whole grid it had just spent hours computing.
+CACHE = os.environ.get("ABC_DATA") or os.path.join(HERE, "data")
 os.makedirs(CACHE, exist_ok=True)
 
 
@@ -100,3 +109,113 @@ def gate_axis(n_layers, screening=1.0):
     du_fine = float(os.environ.get(
         "DU_FINE", DU_FINE_ANCHOR * (n_layers - 1) / 2.0))
     return gate, du_max, du_fine
+
+
+# ----------------------------------------------------------------------
+#                              progress
+# ----------------------------------------------------------------------
+#
+# A six-layer export runs for hours and used to print nothing at all
+# between its opening banner and its closing line.  That silence is not
+# harmless: with no output, "is it still working?" can only be answered
+# from the process table, and a snapshot of that is easy to misread -- a
+# run was once killed two hours in because the parallel phase had finished
+# and the single-threaded tail looked like a hang.
+#
+# Reporting is by *fraction of the work done*, not on a timer, so a line
+# always means the same thing however long the job is: twenty lines, one
+# every 5%, whether that is five minutes apart or twenty.
+
+#: One progress line every this fraction of the total work.
+#:
+#: Deliberately NOT an environment variable.  It is not a physics
+#: parameter, nothing downstream depends on it, and no run should ever
+#: differ from another because of it.
+PROGRESS_FRACTION = 0.05
+
+
+def hms(seconds):
+    """Seconds as h:mm:ss; ``--:--:--`` when not a finite duration."""
+    if seconds != seconds or seconds in (float("inf"), float("-inf")) \
+            or seconds < 0:
+        return "--:--:--"
+    s = int(seconds)
+    return f"{s // 3600:d}:{(s // 60) % 60:02d}:{s % 60:02d}"
+
+
+def progress(it, total, what):
+    """Pass ``it`` through, printing a line every 5% of ``total``.
+
+    ``total`` is how many items the loop will produce: the flattened
+    ``(B, dU)`` grid for the levels and DOS-map exports -- field
+    outermost, dU inner -- and the dU axis for the zero-field one.  So
+    the percentage is a true fraction of the work, not a guess from a
+    clock.
+
+    Wraps the pool iterator rather than replacing it, so the parallel
+    structure is untouched: `ProcessPoolExecutor.map` yields in
+    submission order as chunks complete, which is what makes the count
+    meaningful.
+
+    Elapsed and a linear ETA come along for free.  The ETA is
+    *pessimistic early*: the field axis is outermost and its low-field
+    end costs far more per point, so the rate climbs as the job runs.
+    """
+    every = max(1, int(round(total * PROGRESS_FRACTION)))
+    t0 = time.perf_counter()
+    for i, item in enumerate(it, 1):
+        yield item
+        if i % every and i != total:
+            continue
+        el = time.perf_counter() - t0
+        eta = (total - i) * el / i if i else float("inf")
+        print(f"    {what} {i}/{total} ({100.0 * i / total:5.1f}%)"
+              f"  elapsed {hms(el)}  eta {hms(eta)}", flush=True)
+
+
+def step(msg):
+    """Announce a serial phase.
+
+    These are the ones that look like a hang: the pool has shut down, so
+    the machine drops to one busy core, and array assembly plus `savemat`
+    of a multi-hundred-MB file can run for many minutes with nothing on
+    screen.  Say what is happening and when it started.
+    """
+    print(f"    [{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+#: Base point count for the dU axis of the *levels* and *zero-field* files,
+#: and its refinement factor.
+#:
+#: 41 gives a 10 meV base step at N = 3 (the axis spans +-du_max = +-0.199
+#: eV, so 0.3983/40 = 9.96 meV).  That is the number the refine-factor
+#: reasoning in `export_for_matlab.py` is written against.
+#:
+#: THIS LIVES HERE, ONCE, ON PURPOSE.  Both exporters used to carry their
+#: own NDU default and they drifted -- 21 in the levels file against 41 in
+#: the zero-field file -- which silently coarsened the levels dU axis and
+#: made `plot_abc_slider.m` refuse the pair, since it compares the two axes
+#: at 1e-9.  `gate_axis` already centralised du_max and du_fine for exactly
+#: this reason; leaving NDU out was the gap.  Do not reintroduce a
+#: per-script default.
+NDU_LEVELS = 41
+DU_REFINE_LEVELS = 1
+
+
+def du_axis(n_layers):
+    """The dU grid shared by the levels and zero-field exports.
+
+    One definition, so the two files land on *identical* axes --
+    `matlab/plot_abc_slider.m` compares them at 1e-9 and refuses to run if
+    they differ.  ``NDU`` and ``DU_REFINE_LEV`` in the environment override
+    the count and the refinement; both exporters see the same override
+    because they both come through here.
+
+    Deliberately takes no ``screening``: it does not enter ``du_max`` or
+    ``du_fine`` (see `gate_axis`), and accepting it would be one more way
+    for the two callers to disagree.
+    """
+    _, du_max, du_fine = gate_axis(n_layers)
+    n = int(os.environ.get("NDU", NDU_LEVELS))
+    refine = int(os.environ.get("DU_REFINE_LEV", DU_REFINE_LEVELS))
+    return dos.du_grid(n, du_max=du_max, fine=du_fine, refine=refine)

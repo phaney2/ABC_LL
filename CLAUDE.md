@@ -43,11 +43,20 @@ matlab/          plot_abc, plot_abc_slider, plot_dos_shifted, plot_gatemap,
                  abc_datafile, abc_nu_lines
 matlab/trilayer_only/     not layer-aware (has its own README)
 tests/           test_validation, test_regression_n3, test_multilayer,
-                 test_semiclassical — 206 total
-data/            generated .mat — not small, not in git history by design
+                 test_semiclassical, test_export_grids
+data/            generated .mat — not small, not in git history by design.
+                 Only the fallback: `$ABC_DATA` overrides it, and is the
+                 intended setup (generated data belongs outside the repo).
 ```
 
-Run tests with `python3 -m pytest tests/ -q`. Takes about 4.5 minutes, or
+`ABC_DATA` is resolved in exactly two places — `scripts/_cli.py` for the
+exporters and `matlab/abc_datafile.m` for the plotting tools — so both
+halves of the pipeline always agree on one tree. Change them together.
+`matlab/trilayer_only/` ignores it, as does `figures/`.
+
+Run tests with `$PY -m pytest tests/ -q`, where `$PY` is the repository's own
+`.venv\Scripts\python.exe` — there is no `python3` or `python` on this
+machine's PATH. See README, "The interpreter". Takes about 4.5 minutes, or
 1 minute without the semiclassical engine, when 6 tests skip.
 
 `tests/test_regression_n3.py` asserts with `atol = 0` that nothing moved at
@@ -98,6 +107,11 @@ regenerate only with `tests/make_baseline.py` and a reason).
   layers.
 - Gaussian broadening, not Lorentzian: 1/E^2 tails make the in-gap DOS depend
   on the retained energy range.
+- The dU axis of the levels and zero-field files is **one shared axis**,
+  defined in `_cli.du_axis` (41 points, 10 meV base step at N=3).
+  `plot_abc_slider.m` compares the two at 1e-9 and refuses the pair if they
+  differ. Never give either exporter its own `NDU` default again — that is
+  exactly how it broke. The DOS map keeps its own, finer `NDU_MAP`.
 
 ## Numerical traps already hit
 
@@ -133,9 +147,28 @@ regenerate only with `tests/make_baseline.py` and a reason).
   (1.2 h from B = 2 T, 0.8 h without layer resolution). The low-field end
   dominates completely.
 - **Background jobs**: `nohup bash script.sh` works; backgrounded compound
-  commands with `&&` die silently. Use `python3 -u` or the log stays empty.
+  commands with `&&` die silently. Use `$PY -u` or the log stays empty.
   A task-completion notification refers to the shell wrapper, not the detached
   job — check the log before assuming it finished.
+- **Killing the wrapper does not kill the pool.** Stopping the shell that
+  launched an exporter leaves its 61 worker processes running, detached and
+  invisible to whatever stopped it. Kill the python processes themselves, and
+  re-check, or the next run contends with the old one.
+- **The single-threaded tail is not a hang.** When the solve finishes the
+  pool shuts down, every worker vanishes, and the machine drops to ~2% CPU
+  while array assembly and `savemat` of a several-hundred-MB file run on one
+  core. This cost two hours of six-layer compute once, killed on the strength
+  of a *snapshot* of the process table. Sample CPU twice before concluding
+  anything; a process accumulating CPU between two samples is working. The
+  progress and `[hh:mm:ss]` phase lines (`_cli.progress` / `_cli.step`, one
+  line per 5% of the loop's iterations) exist so this question never has to
+  be answered forensically again. `PROGRESS_FRACTION` is a constant on
+  purpose — progress is not a physics parameter and gets no env var.
+- **`time_one_point.py` is optimistic at six layers.** It probes at
+  `DU_PROBE = 0.10` eV, but the N=6 gate axis runs to ±0.498 eV, where the
+  window holds many more levels. Measured: it predicted ~69 min for a
+  150×500 levels grid that actually took ~2 h. Probe at the dU you will
+  actually run, or treat its number as a lower bound.
 
 ## State
 

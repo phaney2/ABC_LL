@@ -35,19 +35,22 @@ from scipy.io import savemat
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from _cli import CACHE, banner, gate_axis, parse  # noqa: E402
+from _cli import (CACHE, banner, du_axis, gate_axis, parse,  # noqa: E402
+                  progress, step)
 from abc_ll import bands as bandmod, dos as dosmod, matio, models  # noqa: E402
 
 MODEL, P = parse()
 NLAYERS = P.n_layers
 
-NDU = int(os.environ.get("NDU", 41))
-#: Gate and gate axis, from the same helper the levels file uses, so the two
-#: dU grids are identical by construction: plot_abc_slider.m compares them
-#: at 1e-9 and refuses to run if they differ.  Keep NDU and DU_REFINE_LEV
-#: equal to the levels file's too.
+#: Gate and gate axis.
 GATE, DU_MAX, DU_FINE = gate_axis(NLAYERS)
-DU_REFINE = int(os.environ.get("DU_REFINE_LEV", 1))
+
+#: The dU axis, from the one helper the levels file also uses, so the two
+#: grids are identical *by construction* rather than by both scripts
+#: happening to pick the same NDU -- plot_abc_slider.m compares them at
+#: 1e-9 and refuses to run if they differ, and they did differ once.
+#: Module level so `tests/test_export_grids.py` can compare the two.
+DU_LEVELS = du_axis(NLAYERS)
 E_WIN = float(os.environ.get("E_WIN", 0.16))      # eV, matches the LL window
 NE = int(os.environ.get("NE", 1281))              # 0.25 meV bins over +-160
 KMAX_EV = float(os.environ.get("KMAX_EV", 0.40))  # cut extent, as hbar*v*k
@@ -86,7 +89,7 @@ def zero_field_dos(du, edges):
 
 
 if __name__ == "__main__":
-    du = dosmod.du_grid(NDU, du_max=DU_MAX, fine=DU_FINE, refine=DU_REFINE)
+    du = DU_LEVELS
     ndu = len(du)
     edges = np.linspace(-E_WIN, E_WIN, NE + 1)
     ecen = 0.5 * (edges[:-1] + edges[1:])
@@ -98,7 +101,10 @@ if __name__ == "__main__":
     bands_out = np.empty((ndu, NK_CUT, nb))
     dos_out = np.empty((ndu, NE))
     cnp = np.empty(ndu)
-    for i, u in enumerate(du):
+    # Serial by design -- the k integral inside is already vectorised, so
+    # this loop is one busy core for its whole duration and looks exactly
+    # like a hang without the progress line.
+    for i, u in progress(enumerate(du), ndu, "dU pts"):
         bands_out[i] = band_cut(u)
         dos_out[i] = zero_field_dos(u, edges)
         cnp[i] = dosmod.cnp_energy(float(u), P, model=MODEL)
@@ -136,5 +142,6 @@ if __name__ == "__main__":
             "same units as the Landau-level DOS so the two are comparable."),
     }
     path = os.path.join(CACHE, matio.data_name("zerofield", MODEL, NLAYERS))
+    step(f"writing {path} (compressed, this is not instant)")
     savemat(path, out, do_compression=True)
     print(f"  wrote {path}")

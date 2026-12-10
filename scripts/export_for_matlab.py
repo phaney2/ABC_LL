@@ -37,7 +37,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from _cli import CACHE, banner, gate_axis, parse  # noqa: E402
+from _cli import (CACHE, banner, du_axis, gate_axis, parse,  # noqa: E402
+                  progress, step)
 from abc_ll import dos, landau, matio  # noqa: E402
 
 MODEL, P = parse()
@@ -47,7 +48,10 @@ BMIN = float(os.environ.get("BMIN", 1.0))
 BMAX = float(os.environ.get("BMAX", 12.0))
 #: Levels grid: B is the plot axis so wants to be dense; dU is only a
 #: selector, so a coarse set of values is plenty.
-NB, NDU = int(os.environ.get("NB", 160)), int(os.environ.get("NDU", 21))
+#: NDU is NOT read here -- the levels dU axis comes from `_cli.du_axis`, so
+#: it cannot drift away from the zero-field file's.  `NDU` in the
+#: environment still overrides it, inside that one function.
+NB = int(os.environ.get("NB", 160))
 #: DOS map: both axes are plotted, so both need resolution.
 NB_MAP = int(os.environ.get("NB_MAP", 100))
 NDU_MAP = int(os.environ.get("NDU_MAP", 241))
@@ -74,8 +78,14 @@ GATE, DU_MAX, DU_FINE = gate_axis(NLAYERS, screening=SCREENING)
 #: differ by 6x: at NDU = 41 the levels base step is 10 meV, at NDU_MAP = 241
 #: the map base step is 1.667 meV.  One shared factor would either leave the
 #: levels aliased or blow the map up to a quarter-meV grid nobody asked for.
+#:
+#: Only the map's factor lives here.  The levels factor is DU_REFINE_LEV and
+#: is applied inside `_cli.du_axis`, with the zero-field file.
 DU_REFINE = int(os.environ.get("DU_REFINE", 4))            # DOS map
-DU_REFINE_LEV = int(os.environ.get("DU_REFINE_LEV", 1))    # levels
+
+#: The levels dU axis, shared verbatim with `export_zerofield.py`.  Module
+#: level so `tests/test_export_grids.py` can compare the two directly.
+DU_LEVELS = du_axis(NLAYERS)
 
 
 def _du_grid(n_base, refine):
@@ -142,7 +152,7 @@ def main():
 
 def _levels_file():
     B = np.linspace(BMIN, BMAX, NB)
-    du = _du_grid(NDU, DU_REFINE_LEV)
+    du = DU_LEVELS
     ndu = len(du)
     print(banner(MODEL, P, f"levels on {NB} x {ndu}, "
                            f"|E| < {WINDOW*1e3:.0f} meV"))
@@ -153,7 +163,9 @@ def _levels_file():
     t0 = time.perf_counter()
     pts = [(b, d) for b in B for d in du]
     with ProcessPoolExecutor() as ex:
-        res = list(ex.map(_levels, pts, chunksize=4))
+        res = list(progress(ex.map(_levels, pts, chunksize=4),
+                            len(pts), "levels"))
+    step("solve finished; assembling arrays (single-threaded from here)")
     lv = [[res[i * ndu + j][0] for j in range(ndu)] for i in range(NB)]
     lw = [[res[i * ndu + j][1] for j in range(ndu)] for i in range(NB)]
     nmax = max(len(x) for r in lv for x in r)
@@ -164,6 +176,7 @@ def _levels_file():
             vv[i, j, :len(v)] = v
     path = os.path.join(CACHE, matio.data_name("levels", MODEL, NLAYERS,
                                                _stag()))
+    step(f"writing {path} (up to {nmax} levels per point)")
     matio.save_levels(path, B, du, lv, lw, P, MODEL, gate=GATE,
                       extra={"valley": vv, "energy_window_eV": WINDOW})
     print(f"  {time.perf_counter()-t0:.0f} s, up to {nmax} levels -> {path}")
@@ -184,7 +197,9 @@ def _map_file():
     t0 = time.perf_counter()
     pts = [(b, d) for b in Bm for d in dum]
     with ProcessPoolExecutor() as ex:
-        res = list(ex.map(_dospoint, pts, chunksize=8))
+        res = list(progress(ex.map(_dospoint, pts, chunksize=8),
+                            len(pts), "dos pts"))
+    step("solve finished; assembling arrays (single-threaded from here)")
     r = np.array(res).reshape(NB_MAP, ndu, N_COLS)
     bad = int(np.sum(~np.isfinite(r[..., 1])))
     # Tag the filename with the linewidth: the map is pre-broadened, so a
@@ -192,6 +207,7 @@ def _map_file():
     # two gammas must be able to coexist.
     path = os.path.join(CACHE, matio.data_name(
         "dosmap", MODEL, NLAYERS, f"_g{GAMMA0*1e3:g}meV{_stag()}"))
+    step(f"writing {path}")
     matio.save_dos_map(path, Bm, dum, r[..., 0], r[..., 1], r[..., 2:],
                        P, GATE, BROAD, MODEL)
     print(f"  {time.perf_counter()-t0:.0f} s, {bad} failed -> {path}")

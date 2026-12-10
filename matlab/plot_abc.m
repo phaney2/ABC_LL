@@ -37,7 +37,7 @@ function plot_abc
 % ======================================================================
 
 datatoplot = 'ndos';        % 'Edos' | 'ndos'
-model      = '6band_minimal';       % '6band' | '6band_minimal' | '2band'
+model      = '6band';       % '6band' | '6band_minimal' | '2band'
                             % ('6band' is the historical name for the full
                             % 2N x 2N model; at nlayers = 6 it is 12x12)
 

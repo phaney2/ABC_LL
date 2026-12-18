@@ -1,0 +1,35 @@
+[project]
+name = "abc-ll"
+version = "0.1.0"
+description = "Landau levels and density of states of multilayer graphene (ABC and ABAB) in a displacement field"
+readme = "README.md"
+
+# Pinned to 3.13 deliberately.  That is the only version this has been run
+# on (3.13.18), and it matches the workstation policy in the machine-wide
+# CLAUDE.md section 3.  `uv` will fetch a 3.13 for you if the machine has
+# none.  Nothing in the code is known to need 3.12+, but that is untested,
+# so the acceptance gate is the test suite, not this line -- see the
+# "Starting from nothing" section of README.md.
+requires-python = ">=3.13,<3.14"
+
+# The whole dependency set.  scipy is not optional: scipy.linalg.eig_banded
+# is the Landau solver and scipy.io writes every .mat export.  matplotlib is
+# needed by the plotting scripts and by export_orbital.py, which always
+# writes a PDF.
+dependencies = [
+    "numpy>=2.0",
+    "scipy>=1.14",
+    "matplotlib>=3.8",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+# `abc_ll` is imported from the repository root, not installed: every script
+# and test inserts the root on sys.path itself (see README, "The
+# interpreter").  Telling uv the project is not a package keeps `uv sync`
+# to dependency management only, with no build backend and no build step.
+[tool.uv]
+package = false

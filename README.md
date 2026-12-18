@@ -109,8 +109,112 @@ python scripts/export_for_matlab.py full 6
 ```
 
 The Windows venv is Python 3.13.18 with numpy 2.5.5, scipy 1.18.1 and
-matplotlib 3.11.2.  There is no `pyproject.toml` yet, so `uv run` will not
-find it.
+matplotlib 3.11.2.  `pyproject.toml` and `uv.lock` are committed, so on a
+machine that has no `.venv` yet you do not build one by hand -- see
+[Starting from nothing](#starting-from-nothing-a-fresh-machine).
+
+### Starting from nothing: a fresh machine
+
+A clone plus `uv` is everything.  `uv` will fetch Python 3.13 itself if the
+machine has none, so there is no separate Python install step.
+
+```bash
+git clone https://github.com/phaney2/ABC_LL.git
+cd ABC_LL
+uv sync --locked --dev          # creates .venv from uv.lock
+export ABC_DATA="$HOME/wrk/data/ABC_LL"     # anywhere you like; see below
+uv run pytest tests -q          # the acceptance gate -- read the next paragraph
+```
+
+```powershell
+git clone https://github.com/phaney2/ABC_LL.git
+cd ABC_LL
+uv sync --locked --dev
+$env:ABC_DATA = "$HOME\wrk\data\ABC_LL"
+uv run pytest tests -q
+```
+
+**What a correct test result looks like.**  `321 passed, 18 failed,
+2 skipped`, or `315 passed, 18 failed, 8 skipped` without the optional
+semiclassical engine.  **The 18 failures are expected** -- they are all in
+`test_regression_n3.py`, which compares against a baseline frozen on
+different hardware at `atol = 0`, and they differ by ~4e-13, i.e. BLAS
+rounding.  See [The n=3 baseline has
+drifted](#the-n3-baseline-has-drifted).  If you see *more* than 18, or any
+failure outside `test_regression_n3.py`, something is actually wrong.
+Expect slightly different last digits on different hardware; that is the
+whole reason those 18 fail here too.
+
+`uv.lock` pins numpy 2.5.5, scipy 1.18.1, matplotlib 3.11.2 and pytest
+9.2.0.  `requires-python` is `>=3.13,<3.14` because 3.13.18 is the only
+version this has been run on.  `tool.uv.package = false`: `abc_ll` is
+imported from the repository root rather than installed, since every script
+and test puts the root on `sys.path` itself.
+
+After that, `uv run python scripts/...` works from anywhere in the tree and
+is interchangeable with the `$PY scripts/...` form used throughout this
+file.
+
+#### The six-layer ABC run, specifically
+
+This is the production calculation.  From the repository root:
+
+```bash
+uv run python -u scripts/time_one_point.py full 6      # cost probe, seconds
+uv run python -u scripts/export_zerofield.py full 6    # companion file, minutes
+uv run python -u scripts/export_for_matlab.py full 6   # the long one
+```
+
+`full 6` means the six-band model at six layers, rhombohedral -- **no
+stacking argument means ABC**, which is what you want here.
+
+| | measured on 32 cores |
+|---|---|
+| `export_zerofield.py full 6` | minutes |
+| `export_for_matlab.py full 6`, levels stage, 160 x 41 | **0.3 h** |
+| `export_for_matlab.py full 6`, DOS map, 100 x 289, layer-resolved | **5.4 h** |
+
+Both stages run in one invocation, so budget about **6 hours** end to end
+and start it detached.  It writes
+
+```
+$ABC_DATA/levels_full_6L.mat          a few hundred MB
+$ABC_DATA/dosmap_full_6L_g1meV.mat
+$ABC_DATA/zerofield_full_6L.mat
+```
+
+Things worth knowing before you launch it:
+
+* **It saturates every core.**  `ProcessPoolExecutor` is used with its
+  default worker count, so it will take the whole machine for 6 hours.  On
+  a shared box or a scheduler, size the allocation accordingly.
+* **Memory is modest** -- the arrays are assembled in one process at the
+  end, a few hundred MB, not tens of GB.
+* **The low-field end dominates completely.**  Raising `BMIN` is the single
+  cheapest lever if you want a quicker answer; dropping the layer
+  resolution is the other.
+* **The single-threaded tail is not a hang.**  When the solve finishes the
+  pool shuts down, CPU drops to near zero, and array assembly plus
+  `savemat` of a several-hundred-MB file run on one core for a while.
+  Sample CPU twice before concluding anything.  The `[hh:mm:ss]` phase
+  lines exist so this question never has to be answered by guesswork.
+* **Use `-u`.**  Without it a detached run's log stays empty.
+* **Killing the wrapper does not kill the pool.**  Stop the Python
+  processes themselves and re-check, or the next run contends with the old
+  one.
+* Rerunning **overwrites** those three files in place.
+
+To check it worked, the file carries its own provenance:
+
+```bash
+uv run python -c "
+from scipy.io import loadmat; import os, numpy as np
+M = loadmat(os.path.join(os.environ['ABC_DATA'],'levels_full_6L.mat'), squeeze_me=True)
+print(M['stacking'], M['n_layers'], M['model'], np.shape(M['energy_meV']))"
+```
+
+It should print `ABC 6 full` and the grid shape.  A file with no `stacking`
+field predates that convention and is ABC by definition.
 
 Every setting below the model and layer count is passed as an environment
 variable, and the examples use the `VAR=value cmd` prefix form, which is

@@ -78,8 +78,16 @@ halves of the pipeline always agree on one tree. Change them together.
 
 Run tests with `$PY -m pytest tests/ -q`, where `$PY` is the repository's own
 `.venv\Scripts\python.exe` — there is no `python3` or `python` on this
-machine's PATH. See README, "The interpreter". Takes about 4.5 minutes, or
+machine's PATH. See README, "The interpreter". Takes about 5.5 minutes, or
 1 minute without the semiclassical engine, when 6 tests skip.
+
+**On a machine with no `.venv` yet**: `pyproject.toml` and `uv.lock` are
+committed, so `uv sync --locked --dev` builds the environment and `uv run`
+works thereafter. `uv` fetches Python 3.13 itself. Full recipe, and the
+six-layer ABC production run with its 6 h budget and its traps, are in
+README, "Starting from nothing: a fresh machine". The whole dependency set
+is numpy, scipy, matplotlib, pytest — `isoenergy`/`onsager` come from the
+optional external semiclassical engine, not from here.
 
 `tests/test_regression_n3.py` asserts with `atol = 0` that nothing moved at
 `n_layers = 3`, against `tests/data/baseline_n3.npz` (committed, 59 kB,

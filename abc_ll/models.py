@@ -13,9 +13,15 @@ spells it the old way breaks, but ``full`` is what gets written into files
 and error messages.
 
 ``two_band_*`` keeps its name: those models really are 2x2 at every ``N``.
+They exist **only for ABC**: a Bernal stack has one non-dimer site per
+layer, so its low-energy subspace is ``N``-dimensional and there is nothing
+for a two-band projection to project onto.  :func:`require_for` is the gate,
+and every builder calls it.
 """
 
 from __future__ import annotations
+
+from . import stacking as _stacking
 
 #: Canonical model keys.
 MODELS = (
@@ -62,6 +68,19 @@ def canonical(model: str) -> str:
         raise ValueError(
             f"unknown model {model!r}; expected one of {MODELS} "
             f"(or an alias: {sorted(ALIASES)})")
+    return m
+
+
+def require_for(model: str, p) -> str:
+    """Resolve ``model`` and reject it if ``p.stacking`` has no such model.
+
+    Called at the top of every Hamiltonian builder in `bands` and `landau`,
+    so a two-band model under Bernal stacking fails where it is asked for
+    rather than producing a 2x2 matrix that assembles, diagonalises and
+    plots perfectly happily while describing a different system.
+    """
+    m = canonical(model)
+    _stacking.require_model(getattr(p, "stacking", "ABC"), m)
     return m
 
 

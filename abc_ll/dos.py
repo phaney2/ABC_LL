@@ -158,7 +158,9 @@ def cnp_energy(du, p, kmax=0.40, nk=1200, nth=121, model="full"):
 
     **E = 0 is not charge neutrality.**  The ABC chain is bipartite under
     gamma0/gamma1/gamma2/gamma3 (all of which connect A to B sublattices), so
-    those alone give a chirally symmetric spectrum centred on zero.  But
+    those alone give a chirally symmetric spectrum centred on zero.  (The
+    Bernal chain is *not* bipartite under gamma2/gamma5, which connect A-A
+    and B-B, so those shift its neutrality too.)  But
     ``delta`` (dimer on-site energy) and ``gamma4`` (which connect A-A and
     B-B) break that, and push the whole low-energy structure off zero: with
     the default parameters the gamma2-induced Dirac points sit at **+6.34
@@ -185,9 +187,15 @@ def cnp_energy(du, p, kmax=0.40, nk=1200, nth=121, model="full"):
     model = _models.canonical(model)
     if model.startswith("two_band_folded"):
         model = "full_minimal" if model.endswith("minimal") else "full"
+    # EVERY field of ABCParams that can change the bands must be in here.
+    # `_cnp_cached` is an lru_cache keyed on this tuple *and* reconstructs
+    # the parameter set from it, so a field left out is a field that both
+    # vanishes from the calculation and collides in the cache: an ABA and an
+    # ABC run at the same (du, N) would silently return each other's answer.
     pkey = (("gamma0", p.gamma0), ("gamma1", p.gamma1), ("gamma2", p.gamma2),
             ("gamma3", p.gamma3), ("gamma4", p.gamma4), ("delta", p.delta),
-            ("a", p.a), ("d0", p.d0), ("n_layers", p.n_layers))
+            ("a", p.a), ("d0", p.d0), ("n_layers", p.n_layers),
+            ("gamma5", p.gamma5), ("stacking", p.stacking))
     return _cnp_cached(int(round(float(du) * 1e9)), pkey, kmax, nk, nth, model)
 
 

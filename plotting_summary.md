@@ -5,6 +5,22 @@
 > builds the name and checks it against the `n_layers` inside the file.
 > Scripts that were not generalised are in `matlab/trilayer_only/`.
 
+> **Stacking.** Every live tool also has a `stacking` setting, `'ABC'`
+> (rhombohedral, the default) or `'ABA'` (Bernal). It picks the data file and
+> goes into the figure title, on the same argument as `nlayers` -- a plot that
+> does not say which stack it is can be silently wrong. **Only ABA filenames
+> carry a tag** (`levels_ABA_full_4L.mat`); an untagged name is ABC, which is
+> what every file generated before this change is. `abc_datafile.m` checks the
+> `stacking` field inside the file too, and treats a file that has no such
+> field as ABC. Its signature is now
+> `abc_datafile(kind, tag, nlayers, suffix, stacking)` -- pass `''` for
+> `suffix` if you want the stacking and have no suffix.
+>
+> Setting `stacking = 'ABA'` drops `'2band'` from the model popup: a Bernal
+> stack has one non-dimer site per layer, so its low-energy subspace is
+> `nlayers`-dimensional and there is no two-band model to generate. Only
+> `'6band'` and `'6band_minimal'` exist there.
+
 > **Where the data is.** All four live tools load through `abc_datafile.m`,
 > which reads the environment variable `ABC_DATA` and falls back to the
 > repository's own `data/` when it is unset. The Python exporters resolve the
@@ -27,7 +43,8 @@ deliberately: each answers a different question about the same spectrum.
 | `plot_dos_shifted.m` | what the Fermi level sits in | E vs filling | one, editable |
 
 All three take a `model` of `'6band'`, `'6band_minimal'` or `'2band'`, with a
-settings block at the top and no arguments.
+settings block at the top and no arguments. Under `stacking = 'ABA'` only the
+first two exist.
 
 ---
 
@@ -118,6 +135,16 @@ with spin and valley the zero-mode multiplet holds 12 states and straddles
 neutrality, spanning nu = -6 to +6. The first gap is at +-6 and every level
 above it is the usual 4-fold.
 
+It takes **no stacking argument**, and that is deliberate rather than an
+oversight: an N-layer Bernal stack also has N zero modes (floor(N/2)
+bilayer-like blocks with two each, plus one from a monolayer-like block when N
+is odd), so the sequence is identical. What differs is how a field splits that
+multiplet -- and a Bernal stack above N = 2 barely gaps at all (1.5-7.7 meV at
+N = 3 and 4, negative at several dU for N = 5 and 6, against 39-141 meV for ABC
+at N = 3), while at odd N it also splits the valleys at dU = 0. So on a Bernal
+map the lines mark where gaps *may* open rather than where they do, and you
+should expect the minima to be shallow or absent.
+
 **The ndos panel uses `pcolor`, not `imagesc`.** The dU axis of the DOS map is
 refined near neutrality (0.42 meV steps inside +-71 meV, 1.67 meV outside), and
 `imagesc` reads only the first and last x and assumes even spacing -- it would
@@ -158,9 +185,17 @@ $PY scripts/export_zerofield.py full 6        # zerofield_*.mat (slider)
 `$ABC_DATA`, or the repository's `data/` if that is unset -- set the same
 value here and in MATLAB or the plots will not find the run.
 
+Add a third positional argument for Bernal stacking, which must match the
+`stacking` setting in the MATLAB tool that will read it:
+
+```bash
+$PY scripts/export_for_matlab.py full 4 ABA   # levels_ABA_*.mat + dosmap_ABA_*
+$PY scripts/export_zerofield.py full 4 ABA    # zerofield_ABA_*.mat
+```
+
 Model names also accept the short forms. Environment knobs: `BMIN`, `BMAX`,
 `NB`, `NDU`, `NB_MAP`, `NDU_MAP`, `DU_FINE`, `DU_REFINE`, `WINDOW`, `GAMMA0`,
-`SKIP_LEVELS`, `SKIP_MAP`.
+`SKIP_LEVELS`, `SKIP_MAP`, `NLAYERS`, `STACKING`.
 
 **The two files share one dU axis, by construction.** `plot_abc_slider.m`
 steps one slider index through both, so it compares their dU axes at 1e-9 and

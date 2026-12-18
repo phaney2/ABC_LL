@@ -34,6 +34,15 @@ nlayers   = 6;           % layers in the stack. Picks the data file and the
                          % top-layer index. Generate matching data with
                          %   python3 scripts/export_for_matlab.py full 6
 
+stacking  = 'ABC';       % 'ABC' (rhombohedral) | 'ABA' (Bernal).  Picks the
+                         % data file, and goes in the title: a plot that does
+                         % not say which stack it is can be silently wrong,
+                         % the same argument as nlayers.  ABA has no two-band
+                         % model -- there are nlayers low-energy sites, not
+                         % two -- so '2band' is dropped from MODELS when it is
+                         % selected.  Generate matching data with
+                         %   python3 scripts/export_for_matlab.py full 6 ABA
+
 B0        = 9.0;         % starting field, T
 
 GAMMA0    = 0.5e-3;      % broadening at 1 T, eV.  Live -- the DOS is built
@@ -101,6 +110,19 @@ LOGSCALE  = true;        % log colour scale
 DECADES   = 3;           % log floor, decades below the peak
 
 % ======================================================================
+
+
+% ABA has no two-band model: a Bernal stack has one non-dimer site per
+% layer, so its low-energy subspace is nlayers-dimensional and there is
+% nothing for a two-band projection to project onto.  Drop it rather than
+% offer a file that will never exist.
+if any(strcmpi(stacking, {'ABA', 'ABAB', 'bernal'}))
+    MODELS = MODELS(~ismember(MODELS, {'2band', '2band_minimal'}));
+    if any(strcmp(model, {'2band', '2band_minimal'}))
+        model = '6band';
+    end
+end
+stacklab = sprintf('%s %dL', upper(stacking), nlayers);
 
 tags = struct('x6band', 'full', 'x6band_minimal', 'full_minimal', ...
               'x2band', 'two_band_minimal');
@@ -244,7 +266,7 @@ redraw(B0);
             error('abc:model', 'model must be 6band, 6band_minimal or 2band');
         end
         tg = tags.(['x' want]);
-        [Snew, ff] = abc_datafile('levels', tg, nlayers);
+        [Snew, ff] = abc_datafile('levels', tg, nlayers, '', stacking);
         Sold = S; mold = model;
         S = Snew; model = want;
         try
@@ -394,7 +416,8 @@ redraw(B0);
         xlim(ax, E_LIM); ylim(ax, [min(fl) max(fl)]);
         title(ax, sprintf(['%s:  B = %.3f T,  \\gamma = %.2f meV,  %s,  ' ...
             'T = %.3g K (occupation width %.2f meV).' ...
-            '   E = 0 is E_F at every gate'], strrep(model, '_', '\_'), ...
+            '   E = 0 is E_F at every gate'], ...
+            [stacklab '  ' strrep(model, '_', '\_')], ...
             B, g, LINESHAPE, TEMP_K, gOcc));
         msg = sprintf(['snapped to %.3f T (nearest of %d).  mu spans %.1f ' ...
             'to %.1f meV about neutrality.'], B, numel(Ball), ...

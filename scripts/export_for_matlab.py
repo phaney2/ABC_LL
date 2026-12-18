@@ -2,8 +2,10 @@
 
 One uniform layout, so matlab/plot_abc.m has a single thing to read:
 
-    levels_<model>_<N>L.mat   raw Landau levels on a (B, dU) grid -> 'Edos'
-    dosmap_<model>_<N>L.mat   DOS at E_F on a (B, dU) grid        -> 'ndos'
+    levels_[ABA_]<model>_<N>L.mat  raw Landau levels, (B, dU) -> 'Edos'
+    dosmap_[ABA_]<model>_<N>L.mat  DOS at E_F, (B, dU)        -> 'ndos'
+
+The ABA_ tag appears only for Bernal stacking; an untagged name is ABC.
 
 The levels file carries no broadening: the MATLAB side builds the DOS from
 the levels so the linewidth stays a free parameter.  The DOS map is
@@ -12,9 +14,11 @@ necessarily pre-broadened, because finding E_F needs a linewidth.
 Run:  python3 scripts/export_for_matlab.py full          # trilayer
       python3 scripts/export_for_matlab.py full 6        # six layers
       NLAYERS=6 python3 scripts/export_for_matlab.py full
+      python3 scripts/export_for_matlab.py full 4 ABA    # Bernal
 
-Model and layer count are parsed by `scripts/_cli.py`; short names 6band,
-6band_minimal and 2band are accepted, matching matlab/plot_abc.m.
+Model, layer count and stacking are parsed by `scripts/_cli.py`; short
+names 6band, 6band_minimal and 2band are accepted, matching
+matlab/plot_abc.m.  2band does not exist under ABA and is rejected there.
 
 **Cost scales steeply with the layer count.**  The full model is 2N x 2N per
 Landau index and the band flattens as k^N, so a fixed energy window holds
@@ -43,6 +47,7 @@ from abc_ll import dos, landau, matio  # noqa: E402
 
 MODEL, P = parse()
 NLAYERS = P.n_layers
+STACKING = P.stacking
 WINDOW = float(os.environ.get("WINDOW", 0.16))
 BMIN = float(os.environ.get("BMIN", 1.0))
 BMAX = float(os.environ.get("BMAX", 12.0))
@@ -175,7 +180,8 @@ def _levels_file():
             v = res[i * ndu + j][2]
             vv[i, j, :len(v)] = v
     path = os.path.join(CACHE, matio.data_name("levels", MODEL, NLAYERS,
-                                               _stag()))
+                                               _stag(),
+                                               stacking=STACKING))
     step(f"writing {path} (up to {nmax} levels per point)")
     matio.save_levels(path, B, du, lv, lw, P, MODEL, gate=GATE,
                       extra={"valley": vv, "energy_window_eV": WINDOW})
@@ -206,7 +212,8 @@ def _map_file():
     # file is only meaningful together with the gamma it was built at, and
     # two gammas must be able to coexist.
     path = os.path.join(CACHE, matio.data_name(
-        "dosmap", MODEL, NLAYERS, f"_g{GAMMA0*1e3:g}meV{_stag()}"))
+        "dosmap", MODEL, NLAYERS, f"_g{GAMMA0*1e3:g}meV{_stag()}",
+        stacking=STACKING))
     step(f"writing {path}")
     matio.save_dos_map(path, Bm, dum, r[..., 0], r[..., 1], r[..., 2:],
                        P, GATE, BROAD, MODEL)

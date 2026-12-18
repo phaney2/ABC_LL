@@ -298,6 +298,7 @@ def main():
     out.update({
         "model": MODEL,
         "n_layers": NLAYERS,
+        "stacking": P.stacking,
         "dU_eV": du, "dU_meV": du * 1e3,
         "Blist": Blist, "nmax": NMAX,
         "onsager_Bmultiplier": BMULTIPLIER,
@@ -355,7 +356,8 @@ def main():
     })
 
     path = os.path.join(CACHE,
-                        matio.data_name("semiclassical", MODEL, NLAYERS))
+                        matio.data_name("semiclassical", MODEL, NLAYERS,
+                                        stacking=P.stacking))
     savemat(path, out, do_compression=True)
     print(f"  wrote {path}  ({len(all_keys)} fan arrays)")
 

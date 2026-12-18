@@ -320,8 +320,14 @@ def test_fast_solver_matches_eigenvector_solver():
 
 def test_only_the_production_model_uses_the_fast_path():
     """Guard the FAST_SAFE rule: elsewhere the truncation artefacts are exact
-    zero modes, so matching across basis sizes cannot see them."""
-    assert landau.FAST_SAFE == frozenset({"full"})
+    zero modes, so matching across basis sizes cannot see them.
+
+    Entries are ``(stacking, model)``, because the argument is about the
+    dimer chain and the Bernal chain is a different chain.  Which pairs
+    belong here is measured by `scripts/calibrate_truncation.py`, not
+    reasoned about.
+    """
+    assert landau.FAST_SAFE == frozenset({("ABC", "full")})
     # the blindness fallback must also fire on its own
     blind = landau.solve_auto("six_band_minimal", 6.0, 0.0, P, valley=+1,
                               window=0.12, fast=True)

@@ -1,12 +1,19 @@
 """What a (B, dU) grid will cost, before you launch it.
 
-The full model is ``2N x 2N`` per Landau index and the chiral band flattens
-as ``k^N``, so both the matrix and the basis grow with the layer count.  A
-six-layer export is not a trilayer export with a bigger number in it.  This
-measures a few representative points and extrapolates, so the estimate comes
-from this machine rather than from a guess.
+The full model is ``2N x 2N`` per Landau index and, for ABC, the chiral band
+flattens as ``k^N``, so both the matrix and the basis grow with the layer
+count.  A six-layer export is not a trilayer export with a bigger number in
+it.  This measures a few representative points and extrapolates, so the
+estimate comes from this machine rather than from a guess.
+
+Bernal stacks cost a comparable amount for a different reason: no ``k^N``
+flattening, but ``floor(N/2)`` low-energy blocks instead of one chiral pair,
+so the window holds more branches.  Measured at N = 6, B = 1 T, |E| < 160
+meV: 438 levels for ABA against 334 for ABC, at essentially the same basis
+size.
 
 Run:  python3 -u scripts/time_one_point.py full 6
+      python3 -u scripts/time_one_point.py full 4 ABA
       NB=100 NDU=241 python3 -u scripts/time_one_point.py full 6
 """
 
@@ -113,10 +120,17 @@ def main():
               f"          {h:7.1f} h")
 
     print()
-    print("The low-field end dominates: the chiral band goes as k^N, so a")
+    why = ("the chiral band goes as k^N" if p.stacking == "ABC" else
+           "the heaviest Bernal block is flat")
+    print(f"The low-field end dominates: {why}, so a")
     print("fixed window holds many more levels and the basis grows. Raising")
     print("BMIN or dropping the layer resolution are the two cheap ways to")
     print("cut this.")
+    if p.stacking == "ABA":
+        print()
+        print("Note: ABA is not on the fast eigenvalue-only solver path (see")
+        print("landau.FAST_SAFE), so a total-DOS-only map costs the same as a")
+        print("layer-resolved one here, where for ABC it is ~4x cheaper.")
 
 
 if __name__ == "__main__":

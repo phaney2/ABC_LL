@@ -1,10 +1,10 @@
-"""ABC multilayer band structure in the form the semiclassical engine consumes.
+"""Multilayer band structure in the form the semiclassical engine consumes.
 
 The engine lives in a separate tree (`hofstadter/source_code/semiclassical`),
 where it is driven by a moire bilayer band structure.  Nothing in it is specific
 to that system: `isoenergy.get_energy_resolved_data` and
 `onsager.onsager_fan_band` take plain per-band arrays and have no internal
-imports.  This module produces those arrays for ABC trilayer graphene so the
+imports.  This module produces those arrays for multilayer graphene so the
 same orbit-area / Onsager-quantization machinery can be pointed at it.
 
 Three conventions have to match the engine exactly or the result is silently
@@ -163,7 +163,7 @@ def kubo(model, kx, ky, du, p: ABCParams, valley=1, eta=2e-3):
     Parameters
     ----------
     eta : level repulsion cutoff in eV.  Needed where bands touch -- at
-        ``du = 0`` the ABC bands are degenerate at the Dirac points and the
+        ``du = 0`` the bands are degenerate at the Dirac points and the
         curvature is a delta function there.
 
     Returns
@@ -269,7 +269,7 @@ def save_bandstructure(path, bs, params=None):
 
     data = {k: v for k, v in bs.items()}
     data["readme"] = (
-        "ABC trilayer graphene zero-field band structure, written in the "
+        "Multilayer graphene zero-field band structure, written in the "
         "layout of hofstadter/source_code/semiclassical.  E in meV, Oz in m^2, "
         "Lz in meV*m^2, kpoints in Angstrom^-1, vol_M in m^2.  The k-mesh is a "
         "square isotropic patch of continuum k-space centred on the valley "

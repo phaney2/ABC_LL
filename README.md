@@ -1,8 +1,12 @@
-# ABC multilayer graphene: Landau levels in a displacement field
+# Multilayer graphene: Landau levels in a displacement field (ABC and ABAB)
 
-Landau-level spectra and density of states for ABC (rhombohedral) graphene
-in a perpendicular magnetic field `B` and a vertical displacement field, at
+Landau-level spectra and density of states for multilayer graphene in a
+perpendicular magnetic field `B` and a vertical displacement field, at
 several controlled levels of approximation.
+
+The package is called `abc_ll` and the parameter class `ABCParams` because
+it began as rhombohedral-only.  Both names now mean "multilayer graphene";
+renaming them would touch every file and move no physics.
 
 **The number of layers is a free parameter.**  It lives on `ABCParams` as
 `n_layers` and defaults to 3:
@@ -26,6 +30,21 @@ $PY scripts/export_for_matlab.py full 6
 both fall out of the same builders and are used as exact tests.  See
 [Layer count](#layer-count) for what changes with N.
 
+**The stacking order is a free parameter too**, `stacking`, either `"ABC"`
+(rhombohedral, the default) or `"ABA"` (Bernal):
+
+```python
+P4 = DEFAULT.with_(n_layers=4, stacking="ABA")
+```
+
+```
+$PY scripts/export_for_matlab.py full 4 ABA
+```
+
+It changes considerably more than a label -- the dimer bond alternates, so
+there are `n_layers` low-energy sites rather than two and there is no
+two-band model at all.  See [Stacking order](#stacking-order).
+
 ```
 abc_ll/params.py      parameters, constants, unit helpers
 abc_ll/landau.py      Landau-level Hamiltonians + banded eigensolver
@@ -33,6 +52,8 @@ abc_ll/bands.py       zero-field band structures (validation + band edges)
 abc_ll/dos.py         broadening, filling, chemical potential, DOS,
                       layer projection, moire gate calibration
 abc_ll/models.py      model names, aliases, per-model layer bookkeeping
+abc_ll/stacking.py    ABC vs ABA: names, which sites are dimers, which
+                      models exist, the Bernal block decomposition
 abc_ll/twoband.py     the extended analytic two-band model
 abc_ll/orbital.py     modern-theory orbital magnetization vs mu, per valley
 abc_ll/plotstyle.py   plot style and continuous Landau-branch tracing
@@ -150,7 +171,7 @@ $PY -m pytest tests -q
 Then, cheapest first:
 
 ```
-$PY scripts/calibrate_truncation.py            # artefact counts vs N
+$PY scripts/calibrate_truncation.py            # artefact counts vs N, both stackings
 $PY scripts/time_one_point.py full 6           # cost, before a big grid
 $PY scripts/compare_models.py                  # model-error tables
 $PY scripts/export_orbital.py full 3           # orbital magnetization, ~2 min
@@ -158,6 +179,10 @@ $PY scripts/plot_spectra.py                    # Landau fans -> figures/
 $PY scripts/export_for_matlab.py full 6        # levels + DOS map -> .mat
 $PY scripts/export_zerofield.py full 6         # companion zero-field file
 ```
+
+Add a third positional argument for Bernal stacking, e.g.
+`$PY scripts/export_for_matlab.py full 4 ABA` -- see
+[Stacking order](#stacking-order).
 
 The last two are the long ones -- see [Cost](#layer-count) and measure with
 `time_one_point.py` before committing to a grid.  `compare_models.py` is
@@ -168,9 +193,10 @@ variable, so narrow the `window=0.3` default in
 
 ### Settings
 
-Model and layer count are positional (`<model> <nlayers>`) or `MODEL` /
-`NLAYERS` in the environment, on every script.  Everything else is an
-environment variable; these are the ones worth knowing:
+Model, layer count and stacking are positional
+(`<model> <nlayers> <stacking>`) or `MODEL` / `NLAYERS` / `STACKING` in the
+environment, on every script.  Everything else is an environment variable;
+these are the ones worth knowing:
 
 | | |
 |---|---|
@@ -180,6 +206,7 @@ environment variable; these are the ones worth knowing:
 | `WINDOW` | retained energy window, eV.  The other big lever |
 | `GAMMA0`, `SCALING`, `LINESHAPE` | broadening for the DOS map (baked into that file, unlike the levels file) |
 | `SCREENING` | gate-axis fudge factor; tags the filename |
+| `STACKING` | `ABC` (default) or `ABA`; tags the filename only for `ABA` -- see [Stacking order](#stacking-order).  Rejected together with any `two_band_*` model, at parse time |
 | `SKIP_LEVELS`, `SKIP_MAP` | run half of `export_for_matlab.py` -- how to smoke-test it cheaply |
 | `ABC_DATA` | where generated `.mat` files are written and read; see [Where the data goes](#where-the-data-goes-abc_data).  Not per-script -- the MATLAB side reads it too |
 | `DU_LIST`, `MU_MAX`, `NMU`, `KMAX_EV`, `NK`, `ETA`, `CONVERGE` | `export_orbital.py` only -- see [Orbital magnetization](#orbital-magnetization) |
@@ -228,12 +255,15 @@ Two things to know before concluding a run has died:
 
 ## Status
 
-232 tests in five files.  Measured 2026-12-17 with the semiclassical engine
-present: **214 pass, 18 fail**, all 18 in `test_regression_n3.py` and all
-pre-existing -- see [The n=3 baseline has
-drifted](#the-n3-baseline-has-drifted) immediately below.  (The "206 tests"
-this file used to claim was itself stale; 214 was the count before
-`test_orbital.py` was added.)
+341 tests in seven files.  Measured 2026-12-18 with the semiclassical engine
+present: **321 pass, 18 fail, 2 skip** in 5.5 minutes.  All 18 failures are
+in `test_regression_n3.py` and all pre-existing -- see [The n=3 baseline has
+drifted](#the-n3-baseline-has-drifted) immediately below.  The count was
+214 pass / 18 fail before ABAB stacking was added; the 109 new tests are
+`tests/test_bernal.py`, and **the 18 did not move**, which is the check
+that the rhombohedral path is untouched bit for bit.
+`tools/diag_abc_baseline.py` agrees: worst relative difference still
+4.351e-13.
 
 ### The n=3 baseline has drifted
 
@@ -268,6 +298,12 @@ these 18.
 * `tests/test_multilayer.py` -- the layer count itself: monolayer and
   bilayer exactness, structure at N = 1, 2, 3, 4, 6, and the truncation
   caps.
+* `tests/test_bernal.py` -- ABAB stacking, against closed forms and
+  independent constructions only, never against a stored number: ABA == ABC
+  at N <= 2, the exact `2cos(m*pi/(N+1))` block decomposition at B = 0 and
+  in a field, the zero-mode count, the inversion/valley-degeneracy split at
+  odd N, the dimer and gamma5 bookkeeping, the model guards, and why ABA
+  stays off the fast solver path.  105 tests, 17 s.
 * `tests/test_semiclassical.py` -- the Onsager route, including the two
   settled conventions (`Bmultiplier = 1`, `vol_M`).
 * `tests/test_orbital.py` -- orbital magnetization, by exact symmetries and
@@ -275,9 +311,9 @@ these 18.
   number, and the quantized gap slope -- plus the six-layer band overlap.
   18 tests, 31 s.
 
-**`206 passed` (about 4.5 minutes) is the number with the semiclassical
-engine present.  Without it you get `200 passed, 6 skipped`, in about a
-minute, and that is correct, not a failure.**  The engine is an external
+**`321 passed, 18 failed, 2 skipped` (about 5.5 minutes) is the number with
+the semiclassical engine present.  Without it six more tests skip, in about
+a minute, and that is correct, not a failure.**  The engine is an external
 tree (see [Semiclassical Onsager fan](#semiclassical-onsager-fan)); nothing
 in this repository ships it, `abc_ll/semiclassical.py` looks for it at
 `ABC_SEMICLASSICAL_DIR`, and the six tests that need it skip with a
@@ -292,10 +328,14 @@ step.
 ## Conventions
 
 * Energies in **eV**, lengths in **m**, densities in **m^-2**.
-* Sublattice basis `(A1, B1, A2, B2, ..., AN, BN)`, layer-major, A before B.
+* Sublattice basis `(A1, B1, A2, B2, ..., AN, BN)`, layer-major, A before B,
+  for **both** stackings.
   Rhombohedral stacking makes the dimer pairs `(B(i), A(i+1))`, so the
   low-energy sites are the chain ends `A1` and `BN`, and `A(i)` sits
-  directly below `B(i+2)` -- those pairs carry `gamma2`.
+  directly below `B(i+2)` -- those pairs carry `gamma2`.  Bernal stacking
+  alternates the dimer bond, so there is one dimer and one non-dimer site
+  per layer; `abc_ll.stacking.dimer_mask` is the single definition and
+  `delta` follows it.  See [Stacking order](#stacking-order).
 * Valley `xi = +1` is K, `-1` is K'; `pi = xi*pi_x + i*pi_y`.
 * Linear potential drop: `u` evenly spaced from `-dU/2` to `+dU/2`, with
   `dU = uN - u1` the total interlayer potential difference.  At `N = 3`
@@ -307,7 +347,10 @@ step.
 Every matrix element comes from one place, `params.stack_couplings`, which
 both `bands` (zero field) and `landau` (finite field) read.  They differ
 only in whether `v*pi` is a complex number or a ladder matrix, so they
-cannot drift apart.
+cannot drift apart.  It dispatches on `p.stacking` into two branches that
+are written out separately on purpose: the rhombohedral one is pinned bit
+for bit by `tests/test_regression_n3.py`, and a clever shared loop is
+exactly how that would get broken.
 
 ### Not modelled
 
@@ -327,7 +370,12 @@ the question does not arise, which is why the old note here said there is
 | `two_band_folded` | exact Loewdin folding of the full model onto `(A1, BN)` at `E=0` |
 | `two_band_folded_minimal` | the same folding of `full_minimal` -- isolates the remote hoppings |
 | `full_minimal` | full `2N x 2N`, `gamma0` and `gamma1` only |
-| `full` | full `2N x 2N`, `gamma0..gamma4` and `delta` |
+| `full` | full `2N x 2N`, `gamma0..gamma4` and `delta` (plus `gamma5` under ABAB) |
+
+**Under ABAB stacking only `full` and `full_minimal` exist.** Every
+`two_band_*` key raises, from `bands.build_k`, `landau.build`,
+`twoband.extended_two_band` and `scripts/_cli.py`. See
+[Stacking order](#stacking-order).
 
 `full` and `full_minimal` used to be called `six_band` and
 `six_band_minimal`, which stopped being true once the layer count was free.
@@ -359,6 +407,142 @@ determinant with no momentum dependence, so the `N`-th order
 Schrieffer-Wolff chiral term is exact rather than perturbative.  The two
 diverge only once `dU != 0`.  Checked for `N = 2, 3, 4, 6` in
 `tests/test_multilayer.py`.
+
+## Stacking order
+
+`ABCParams.stacking` is `"ABC"` (rhombohedral, the default) or `"ABA"`
+(Bernal). Aliases `ABAB`, `bernal`, `AB`, `rhombohedral`, `rhomb`, any case,
+are accepted and canonicalised when the parameter set is constructed, so
+`p.stacking` is always one of the two canonical keys.
+
+```python
+from abc_ll.params import DEFAULT
+p = DEFAULT.with_(n_layers=4, stacking="ABA")
+```
+
+```powershell
+& $PY scripts/export_for_matlab.py full 4 ABA
+$env:STACKING = "ABA"; & $PY scripts/export_for_matlab.py full 4
+```
+
+and a `stacking` setting at the top of each live MATLAB tool, beside
+`nlayers`.
+
+### What actually changes
+
+In **ABC** every layer is displaced in the same direction, so the dimer bond
+is always `B(i)-A(i+1)`. The chain runs `B1-A2-B2-...-A(N)` and leaves
+exactly **two** low-energy sites, the chain ends `A1` and `BN`.
+
+In **ABAB** the displacement alternates, so the dimer bond alternates with
+it: `B1-A2`, `A2-B3`, `B3-A4`, ... Three consequences, and everything else
+follows from them.
+
+**1. Every layer has one dimer and one non-dimer site**, so the low-energy
+subspace is `N`-dimensional, not 2. Dimers are `B(i)` for odd `i` and `A(i)`
+for even `i` (none at `N = 1`); `abc_ll.stacking.dimer_mask` is the single
+definition and `delta` goes wherever it says. **So there is no two-band
+model** -- there is nothing privileged for a 2x2 projection to project onto,
+and all four `two_band_*` keys raise under ABA rather than return a matrix
+that would assemble, diagonalise and plot perfectly happily while describing
+a different system.
+
+**2. Reversed layer pairs swap `pi` and `pi^dg`.** One rule generates both
+coupling tables: writing the three sublattice positions as `0`, `tau`,
+`2 tau`, a pair whose in-plane offset is `+tau` carries `v pi^dg`, a pair
+offset by `-tau` carries `v pi`, and a vertically aligned pair carries a
+constant. (This is already implicit in the ABC table: intralayer `A -> B` is
+`+tau` and gets `pi^dg`, while `A(i) -> B(i+1)` is `-tau` and gets `pi`.) A
+reversed layer pair negates every offset, so:
+
+| element | odd `i` (forward, = ABC) | even `i` (reversed) |
+|---|---|---|
+| dimer bond | `B(i),A(i+1) = gamma1` | `A(i),B(i+1) = gamma1` |
+| gamma4 | `A(i),A(i+1)` and `B(i),B(i+1) = -v4 pi^dg` | the same pairs, `-v4 pi` |
+| gamma3 | `A(i),B(i+1) = v3 pi` | `B(i),A(i+1) = v3 pi^dg` |
+
+**3. The period is 2, so layers `i` and `i+2` align on both sublattices.**
+The non-dimer pair carries `gamma2/2`, the dimer pair carries **`gamma5/2`**.
+`gamma5` exists on `ABCParams` only for this; it defaults to 0.038 eV
+(graphite SWMc) and `minimal()` zeroes it with the rest. ABC never reads it
+-- rhombohedral has period 3 and its `i`/`i+3` alignments are dropped by the
+standard convention -- so its value cannot move any ABC number. The skew
+`i`/`i+2` terms and everything at `i`/`i+4` are dropped, same convention.
+
+### What is exactly true, and checked
+
+`tests/test_bernal.py` asserts all of this against closed forms or against
+independent constructions. Nothing in it is compared to a stored number.
+
+| statement | where |
+|---|---|
+| `N <= 2`: ABA and ABC are identical entry for entry -- a monolayer is neither stacking and a Bernal bilayer is both | `test_small_stacks_have_identical_couplings` |
+| minimal model at `dU = 0` decomposes exactly into `floor(N/2)` bilayer blocks with `gamma1 -> 2cos(m*pi/(N+1))*gamma1`, plus a monolayer block for odd `N` | `test_bernal_decomposes_into_blocks_at_zero_field` |
+| ... and it survives the oscillator truncation, because it rotates the layer index only | `..._in_a_field` |
+| `N = 3` gives the textbook `sqrt(2)*gamma1` block | `test_trilayer_bernal_block_is_sqrt2_gamma1` |
+| `N` zero modes per valley -- same count as ABC | `test_zero_mode_multiplet_is_n_fold` |
+| valleys degenerate at `dU = 0` for ABC at every `N` and ABA at even `N` | `test_valleys_are_degenerate_when_the_stack_has_inversion` |
+
+### Three things to know before reading an ABAB plot
+
+**The filling sequence is unchanged.** `floor(N/2)` bilayer blocks give two
+zero modes each, plus one from the monolayer block when `N` is odd: that
+also sums to `N`. So `nu = +-(2N, 2N+4, ...)` holds for both stackings and
+`abc_nu_lines.m` needs no stacking argument. *How a field splits that
+multiplet is not the same*, which is why the function's docstring says so.
+
+**Odd-N ABAB splits the valleys even at `dU = 0`**, because it has no
+inversion centre. Measured at B = 7 T with the default parameters:
+
+```
+  ABC, any N        max|E_K - E_K'| ~ 1e-15 eV   (degenerate)
+  ABA, N = 4, 6     max|E_K - E_K'| ~ 1e-15 eV   (degenerate)
+  ABA, N = 3        max|E_K - E_K'| =  8.9 meV
+  ABA, N = 5        max|E_K - E_K'| = 12.1 meV
+```
+
+**ABAB barely gaps at all above `N = 2`.** This is the biggest practical
+difference from rhombohedral, and the one most likely to surprise. Measured
+with `orbital.band_edges` at `nk = 1200`, gap in meV:
+
+```
+                   dU = 50   dU = 100   dU = 200
+  ABC, N = 3         39.68      78.60     141.38
+  ABA, N = 3          1.53       2.20       3.61
+  ABA, N = 4          2.49       4.21       7.66
+  ABA, N = 5         -4.10      -1.45       0.42
+  ABA, N = 6 *       -1.62       0.63       0.22      (* at dU = 62.5/125/250)
+```
+
+Two orders of magnitude below ABC, and negative -- a compensated semimetal
+-- at several points. This is the known result that only the bilayer and the
+rhombohedral stacks gap cleanly under a displacement field. So **anything
+assuming a gap at neutrality is void for Bernal above `N = 2`**: a quantized
+valley Chern number, the quantized gap slope, a clean in-gap DOS minimum.
+Exactly the situation ABC is already in at `N = 6` below ~35 meV. Call
+`orbital.band_edges`, which returns a negative gap rather than pretending;
+never infer one from a sorted state list.
+
+**The odd-N "ungapped Dirac block" is a minimal-model statement.** An
+earlier version of this file said an odd-N Bernal stack never gaps however
+large `dU` gets. That is wrong for the full model. `gamma2`, `gamma5` and
+`delta` put the antisymmetric non-dimer pair at `-gamma2/2` and the dimer
+pair at `-gamma5/2 + delta`, which is a sublattice-asymmetric on-site
+splitting -- a Dirac mass -- so the block gaps by the few meV in the table.
+Turn those three off and the gap falls to ~1e-8 eV, unchanged from
+`nk = 300` to `4800`. Both halves are pinned by `tests/test_bernal.py`
+(`test_odd_bernal_minimal_model_never_gaps`,
+`test_odd_bernal_full_model_does_gap_a_little`).
+
+### Filenames: no tag means ABC
+
+`levels_full_6L.mat` is ABC; `levels_ABA_full_4L.mat` is Bernal. Tagging ABC
+too would have been more symmetric but would have invalidated every existing
+run -- the six-layer DOS map alone cost 5.4 hours -- for no physics. The
+stacking is also written **inside** every `.mat`, next to `n_layers`, and
+`matlab/abc_datafile.m` checks it: a file with no `stacking` field predates
+this and is accepted only for an ABC request. `matio.data_name` and
+`abc_datafile.m` build the same name -- change them together.
 
 ## Layer count
 
@@ -450,20 +634,87 @@ Measured on a 28-core machine, `|E| < 160 meV`, `dU = 100 meV`:
 The low-field end dominates completely.  Raising `BMIN` and dropping the
 layer resolution are the two cheap levers.
 
+**Bernal costs more than the probe says -- by a lot.**  Measured end to end
+for `full 4 ABA` on the production grids:
+
+| stage | `time_one_point.py` said | actually took |
+|---|---|---|
+| zero-field file | | 71 s |
+| levels, 160 x 41 | 0.0 h | **976 s (0.27 h)** |
+| DOS map, 100 x 499, layer-resolved | 0.2 h | **6076 s (1.69 h)** |
+
+That is an **8.4x** miss on the map, against the 1.7x already recorded for
+ABC at `N = 6`.  Same cause -- the probe uses `DU_PROBE = 0.10` eV while
+the `N = 4` axis runs to +-0.299 eV, and `NDU_MAP` is finer than the levels
+axis -- but Bernal amplifies it, because the extra low-energy blocks put
+more levels in the window as `|dU|` grows.  **Treat a Bernal estimate as a
+lower bound and multiply by about 5.**
+
+**The Bernal map loses the `dU = 0` column at low field.**  That run
+reported `12 failed` of 49 900 points (0.024%), every one at exactly
+`dU = 0` and `B = 1.0-2.78 T`.  All six ABC maps have zero failed points.
+It is not basis truncation -- `solve_auto` succeeds at those points -- it
+is the Fermi-level search in `dos.fermi_level_and_dos`, which at
+`n_target = 0` opens its bracket only upward from the `B = 0` neutrality
+energy and leaves 20 meV below.  `gamma5`, which exists only for ABA,
+breaks the particle-hole symmetry of the zero-mode multiplet about that
+energy: at `N = 4`, `B = 1 T`, the ten levels nearest `e0 = -5.0426 meV`
+all sit *below* it, so `mu` has to run further down than the bracket
+allows.  By `B = 1.78 T` it settles at `e0` again.  The thrown error blames
+"large |dU|", which is wrong here -- `|dU|` is zero.  Those 12 points come
+back as `NaN` in `dos_m2_eV`; MATLAB renders them as gaps.
+
 ### Truncation artefacts scale with N
 
 Cutting the ladder leaves the dimer chain with dangling links, which produce
 spurious near-zero states.  `scripts/calibrate_truncation.py` measures
-**exactly `N` per valley**, for every banded model and every layer count
-tried (N = 1, 2, 3, 4, 6), so `landau.drop_floor(N) = 2N` and
-`landau.artifact_cap(N) = 2N + 2` carry a factor-2 margin.  At `N = 3`
-those are 6 and 8, which is what the trilayer code used.
+**exactly `N` per valley**, for every banded model, every layer count tried
+(N = 1, 2, 3, 4, 6) **and both stackings**, so
+`landau.drop_floor(N, stacking) = 2N` and
+`landau.artifact_cap(N, stacking) = 2N + 2` carry a factor-2 margin.  At
+`N = 3` those are 6 and 8, which is what the trilayer code used.  The
+Bernal numbers came out identical to the rhombohedral ones -- but they were
+measured, not assumed, because the Bernal chain has a different topology
+(the bond alternates slot, so the dangling end sits on the other
+sublattice).  The caps are keyed by stacking anyway, so a future divergence
+has somewhere to go.
 
-The fast eigenvalue-only path stays restricted to `full`: the detector is
-blind for `two_band_minimal` at every N (its artefacts are exact zero
-modes) and undercounts for `full_minimal`.  That restriction was
+The fast eigenvalue-only path stays restricted to `("ABC", "full")`.  The
+detector is blind for `two_band_minimal` at every N (its artefacts are
+exact zero modes) and undercounts for `full_minimal`.  That restriction was
 established on the trilayer; the calibration confirms it still holds at six
 layers, and `tests/test_multilayer.py` checks the fast path is exact there.
+
+**ABAB is excluded too, and the calibration table alone does not show
+why.** The Bernal full model reports exactly `N` unmatched levels at every
+`N >= 2`, which looks clean, but the script cannot see *partial* blindness.
+At `N = 3`, `dU = 0` and every field tried, the fast path returns one level
+too many, and it sits at exactly `-gamma2/2` (+0.010000000 eV at the
+defaults): cutting the ladder leaves the vertically aligned non-dimer pair
+`A1-A3` dangling, and its eigenvalue is pinned to `+-gamma2/2` in *every*
+basis size, so matching across basis sizes can never catch it drifting.
+The eigenvector path rejects it correctly and returns the same 36 levels
+from `n_ll = 200` to `n_ll = 1000`.  It appears only at exactly `dU = 0`
+(by 2 meV the pair has moved) and only at `N = 3` -- but `dU = 0` is on
+every exported grid, so it would lay a spurious horizontal stripe straight
+across the fan.  `N = 4` and `N = 6` were measured exact to 3e-16; ABA is
+excluded anyway, on the same grounds that exclude ABC `full_minimal`.
+Pinned by `tests/test_bernal.py::test_bernal_is_not_on_the_fast_path`.
+
+The cost of that exclusion is small: anything asking for layer weights
+already forces the eigenvector path, and both production exporters do.
+
+One more thing the calibration caught, worth recording because it would
+have been invisible otherwise.  The script probes at whatever
+`landau.suggest_n_ll` returns, without `solve_auto`'s growth loop, so an
+undersized suggestion shows up as a large unmatched count.  The first
+Bernal heuristic sized the basis from the *weakest*-coupled block, and read
+28 unmatched at `N = 4` and 60 at `N = 6`.  It is the **strongest**-coupled
+block that binds: a block with interlayer coupling `g = lambda*gamma1` has
+levels `E_n ~ omega^2 n / g`, so larger `g` means a heavier band, closer
+spacing and more levels inside a fixed window.  The right quantity is
+`lambda_max = 2cos(pi/(N+1))`, which is what
+`abc_ll.stacking.densest_block_coupling` returns.
 
 ## The extended two-band model
 
@@ -750,19 +1001,29 @@ prints the generating command with **absolute paths, runnable as shown** --
 no `python3`, no `$PY` placeholder.  Neither of those is a command on this
 machine, and both have been pasted into a prompt and failed.
 
-Filenames always carry the layer count, built by `matio.data_name` on the
-Python side and `matlab/abc_datafile.m` on the MATLAB side -- change both
-together:
+Filenames always carry the layer count, and carry the stacking when it is
+Bernal.  Built by `matio.data_name` on the Python side and
+`matlab/abc_datafile.m` on the MATLAB side -- change both together:
 
 ```
 levels_full_6L.mat            dosmap_full_6L_g1meV.mat
 zerofield_full_6L.mat         dosmap_full_6L_g1meV_s3.5.mat
+levels_ABA_full_4L.mat        dosmap_ABA_full_4L_g1meV.mat
 ```
 
 Two layer counts are entirely different physics and have to coexist in
 `data/`.  The count is in the filename **and** in the file as `n_layers`,
 and `abc_datafile.m` checks they agree -- a six-layer file read as a
 trilayer produces a plot that looks reasonable and is wrong.
+
+The same argument applies to the stacking, with one asymmetry: **an
+untagged name means ABC.**  Tagging ABC too would have invalidated every
+existing run -- the six-layer DOS map alone cost 5.4 hours -- for no
+physics.  The stacking is in the file as `stacking` and checked the same
+way, and a file with no `stacking` field predates this change, so it is
+ABC and is accepted only for an ABC request.  The signature is
+`abc_datafile(kind, tag, nlayers, suffix, stacking)`; pass `''` for
+`suffix` if you want the stacking and have no suffix.
 
 * `scripts/export_for_matlab.py` writes both products: `levels_*` (raw
   levels on a (B, dU) grid, `energy_eV` as `nB x nU x n_max` NaN-padded
@@ -804,9 +1065,14 @@ separate them again.
 
 ### MATLAB plotting scripts (`matlab/`)
 
-Four live tools, all layer-count aware.  Set `nlayers` at the top of each;
-it picks the data file, the top-layer index and the Landau filling
-sequence -- all three, which is why it is one setting and not three.
+Four live tools, all layer-count and stacking aware.  Set `nlayers` at the
+top of each; it picks the data file, the top-layer index and the Landau
+filling sequence -- all three, which is why it is one setting and not
+three.  Set `stacking` next to it (`'ABC'` or `'ABA'`); it picks the data
+file and goes into the figure title, on the same argument -- a plot that
+does not say which stack it is can be silently wrong.  Selecting `'ABA'`
+also drops `'2band'` from the model popup, because no such file will ever
+exist.
 
 | file | what it does |
 |---|---|
@@ -1062,6 +1328,51 @@ Nothing here is checked against a stored number this code produced.
 The chain closes: the Chern number fixes `Omega`, the two-band identity then
 fixes `m`, and the gap slope fixes how the two combine.
 
+The numbers above are rhombohedral. The machinery itself is model-generic
+and goes through `bands.build_k`, so it runs unchanged under ABAB -- but the
+**physics it validates against does not carry over**, in three ways.
+
+**1. The Bernal valley Chern number is not `N/2`.** The natural guess --
+`floor(N/2)` bilayer-like blocks contributing one each -- was measured and
+is wrong. `C_K` at the CNP, full model:
+
+```
+   N   guess   measured   eta: 4e-3 -> 2.5e-4 eV            verdict
+   2    -1.0    -0.9994   -0.9969 -> -0.9996                converged
+   3    -1.5    -2.4655   -2.170  -> -2.490  (~ -5/2)       converged
+   4    -2.0    -0.0119   -0.159  -> -0.0023 (-> 0)         converged
+   5    -2.5       --     -0.94, -0.32, +2.00, +5.93, +8.84 DIVERGES
+   6    -3.0       --     +0.047 -> +0.556, still climbing  NOT CONVERGED
+```
+
+`N = 2` agrees only because a Bernal bilayer *is* an ABC bilayer; it is the
+control that shows the machinery is sound, not a confirmation of the rule.
+`N = 3` and `N = 4` are converged in all three knobs (kmax, nk and eta all
+monotone) and those two stand. At `N >= 5` the gap is below ~1 meV, so the
+default `eta = 1e-3` eV is *larger than the gap* and the Chern number is not
+computable here at all -- **do not quote a value for `N >= 5`.** The
+mechanism behind -5/2 and 0 is **not established**.
+
+Because there is no trustworthy prediction, the `expect` column prints `--`
+for ABA at `N >= 3` rather than a number that would invite calling a real
+result a discrepancy. The hard check never used it: the printed `meas/pred`
+ratio divides by the *measured* `C`.
+
+**2. At odd N the inversion check is skipped, not run.** An odd-N Bernal
+stack has no inversion centre, so `M_K(dU) = -M_K(-dU)` is not expected to
+hold. It was reported as `FAIL` (ratio 1.01) until that guard existed.
+
+**3. Most Bernal rows report no gap to quantize.** With gaps of 0.2-7.7 meV
+the `(gap too narrow to sample the slope)` and `BANDS OVERLAP -- semimetal`
+branches fire on nearly every row above `N = 2`. That is the honest outcome,
+not a failure.
+
+The ABC path is unaffected by all of this -- `full 3` still gives `-1.4983`
+to `-1.4993` against `-1.5`, ratio `1.00000000`.
+
+**Runtimes** at defaults, measured: `N = 2` 1.1 min, `N = 3` 2.9 min,
+`N = 4` 6.2 min, `N = 5` 9.4 min, `N = 6` 19.1 min.
+
 ### Convergence (trilayer, dU = 100 meV, `max|M_rel|` in mu_B/nm^2)
 
 ```
@@ -1091,6 +1402,17 @@ likewise a non-issue -- 4e-3 to 2.5e-4 eV moves `max|M_rel|` by 0.1%.
 * **Single particle, as everywhere else here.**  No interaction-driven
   valley polarisation; this is the moment a valley would carry *if* it were
   the occupied one.
+* **Bernal stacks above `N = 2`, for the in-gap statements.**  The gap is
+  0.2-7.7 meV and often negative (see the table under "Stacking order"), so
+  there is usually no plateau to read a quantized Chern number or gap slope
+  off, and above `N = 4` the default `eta = 1e-3` eV exceeds the gap and the
+  Chern number stops converging altogether.  `M(mu)` itself is still
+  computed and still meaningful.  The exporter skips the affected checks
+  with a printed reason rather than reporting a number, and prints `--`
+  where it has no prediction to offer.
+* **Odd-N Bernal stacks, additionally, for the inversion check.**  No
+  inversion centre, so `M_K(dU) = -M_K(-dU)` does not hold and the check is
+  skipped rather than failed.
 
 Scale, for orientation: `max|M_rel|` runs 0.13, 0.26, 0.49, 0.88 mu_B/nm^2 at
 dU = 25, 50, 100, 200 meV -- roughly linear in dU over this range.

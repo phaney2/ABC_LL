@@ -52,9 +52,24 @@ LAYER_NOTE = (
     "nu = +-2*n_layers and the sequence runs +-(2*n_layers, 2*n_layers+4, "
     "...) -- NOT plain multiples of 4, and not the trilayer's +-(6,10,14).")
 
+#: Appended to every readme, next to LAYER_NOTE.  The stacking changes the
+#: Hamiltonian, not just a label, and an untagged filename means ABC -- so a
+#: reader that ignores this field can mistake one for the other.
+STACKING_NOTE = (
+    " stacking is 'ABC' (rhombohedral) or 'ABA' (Bernal). It changes the "
+    "Hamiltonian, not just the label: in ABC the dimer bond is always "
+    "B(i)-A(i+1) and there are exactly two low-energy sites, the chain ends "
+    "A1 and B(N); in ABA the bond alternates, so every layer has one dimer "
+    "and one non-dimer site and the low-energy subspace is n_layers-"
+    "dimensional. The filename carries the stacking only for ABA -- an "
+    "untagged name means ABC. The zero-mode count, and hence the nu "
+    "sequence above, happens to be the same for both; how a displacement "
+    "field splits that multiplet is not. At odd n_layers an ABA stack has "
+    "an ungapped Dirac block, so it stays a semimetal at every dU.")
+
 
 def data_name(kind: str, model: str, n_layers: int, suffix: str = "",
-              ext: str = ".mat") -> str:
+              ext: str = ".mat", stacking: str = "ABC") -> str:
     """Canonical filename for a generated data file.
 
     ``kind`` is ``levels``, ``dosmap``, ``zerofield``, ``semiclassical`` or
@@ -65,6 +80,7 @@ def data_name(kind: str, model: str, n_layers: int, suffix: str = "",
 
         levels_full_6L.mat
         dosmap_full_6L_g1meV_s3.5.mat
+        levels_ABA_full_4L.mat
 
     The layer count is always in the name.  Two layer counts are completely
     different physics and must be able to coexist in ``data/``, and a MATLAB
@@ -72,30 +88,75 @@ def data_name(kind: str, model: str, n_layers: int, suffix: str = "",
     error -- so the count is in the filename *and* inside the file, and the
     MATLAB side checks they agree.  `matlab/abc_datafile.m` builds the same
     name; change both together.
+
+    **The stacking tag is present only for ABAB.**  An untagged name means
+    ABC, which is what every file generated before stacking became a free
+    parameter is.  Tagging ABC too would have been more symmetric, but it
+    would have invalidated the existing six-layer runs -- the DOS map alone
+    cost 5.4 hours -- for no physics.  So: no tag means ABC, and
+    `abc_datafile.m` enforces that an untagged file is only accepted for an
+    ABC request.  ``stacking`` is also written *inside* every file, the same
+    way ``n_layers`` is, and checked there.
     """
-    return f"{kind}_{model}_{int(n_layers)}L{suffix}{ext}"
+    from .stacking import canonical
+
+    tag = "" if canonical(stacking) == "ABC" else f"{canonical(stacking)}_"
+    return f"{kind}_{tag}{model}_{int(n_layers)}L{suffix}{ext}"
 
 
 def param_struct(p: ABCParams) -> dict:
-    """The tight-binding parameter set and the stack size, as a struct."""
+    """The tight-binding parameter set, the stack size and the stacking."""
     from .params import site_labels
+    from .stacking import low_energy_sites
 
     n = p.n_layers
+    labels = site_labels(n)
+    if p.stacking == "ABA":
+        note = (
+            f"Bernal (ABAB) {n}-layer SWMc parameters, eV. Basis "
+            f"(A1,B1,...,A{n},B{n}); the dimer bond alternates -- B1-A2, "
+            f"A2-B3, B3-A4, ... -- so every layer has exactly one dimer "
+            f"site, B(i) for odd i and A(i) for even i. gamma2/2 couples "
+            f"the vertically aligned NON-dimer sites of layers i and i+2 "
+            f"and gamma5/2 the aligned dimer sites. There are "
+            f"{len(low_energy_sites('ABA', n))} low-energy sites, not two, "
+            f"so no two-band model applies.")
+    else:
+        note = (f"Rhombohedral (ABC) {n}-layer SWMc parameters, eV. Basis "
+                f"(A1,B1,...,A{n},B{n}); dimers (B(i),A(i+1)); gamma2 "
+                f"couples the vertically aligned A(i) and B(i+2) and enters "
+                f"as gamma2/2. Low-energy sites are the chain ends A1 and "
+                f"B{n}. gamma5 is not used by ABC and is recorded only for "
+                f"completeness.")
     return {
         "gamma0": p.gamma0, "gamma1": p.gamma1, "gamma2": p.gamma2,
-        "gamma3": p.gamma3, "gamma4": p.gamma4, "delta": p.delta,
+        "gamma3": p.gamma3, "gamma4": p.gamma4, "gamma5": p.gamma5,
+        "delta": p.delta,
         "a_m": p.a, "d0_m": p.d0,
         "n_layers": n,
+        "stacking": p.stacking,
         "n_sites": p.n_sites,
-        "basis": site_labels(n),
+        "basis": labels,
+        "dimer_sites": [labels[s] for s, d
+                        in enumerate(_dimer_mask(p)) if d],
+        "low_energy_sites": [labels[s] for s
+                             in low_energy_sites(p.stacking, n)],
         "hbar_v_eV_m": p.hbar_v, "v_ms": p.v_ms,
         "cell_area_m2": p.cell_area,
-        "note": (f"Rhombohedral (ABC) {n}-layer SWMc parameters, eV. Basis "
-                 f"(A1,B1,...,A{n},B{n}); dimers (B(i),A(i+1)); gamma2 "
-                 f"couples the vertically aligned A(i) and B(i+2) and enters "
-                 f"as gamma2/2. Low-energy sites are the chain ends A1 and "
-                 f"B{n}."),
+        "note": note,
     }
+
+
+def _dimer_mask(p: ABCParams):
+    from .stacking import dimer_mask
+
+    return dimer_mask(p.stacking, p.n_layers)
+
+
+def _stack_word(p: ABCParams) -> str:
+    """How a readme names the stacking: ``ABC (rhombohedral)`` or similar."""
+    return ("ABAB (Bernal)" if p.stacking == "ABA"
+            else "ABC (rhombohedral)")
 
 
 def gate_struct(gate) -> dict:
@@ -170,6 +231,7 @@ def save_dos_map(path, B, du, mu, dos, dos_layer, p, gate, broadening, model):
     out = {
         "model": model,
         "n_layers": p.n_layers,
+        "stacking": p.stacking,
         "B_T": B,
         "dU_eV": du,
         "dU_meV": du * 1e3,
@@ -207,7 +269,7 @@ def save_dos_map(path, B, du, mu, dos, dos_layer, p, gate, broadening, model):
             "top_fraction": "dos_layer(:,:,n_layers) ./ dos, dimensionless",
         },
         "readme": (
-            f"ABC (rhombohedral) {p.n_layers}-layer graphene Landau-level "
+            f"{_stack_word(p)} {p.n_layers}-layer graphene Landau-level "
             "DOS at the Fermi level, over magnetic field B and interlayer "
             "potential difference dU. Single back gate, so n = kappa*dU is "
             "locked to dU and does not change with B; the chemical potential "
@@ -215,7 +277,8 @@ def save_dos_map(path, B, du, mu, dos, dos_layer, p, gate, broadening, model):
             "lines through the origin of the (B, dU) plane. Layers are "
             "ordered bottom to top; the top layer sits at +dU/2. Index "
             "order is (B, dU) and (B, dU, layer). Single-particle, no "
-            "interactions, no moire band folding." + CNP_NOTE + LAYER_NOTE),
+            "interactions, no moire band folding."
+            + CNP_NOTE + LAYER_NOTE + STACKING_NOTE),
     }
     savemat(str(path), out, do_compression=True)
     return path
@@ -251,6 +314,7 @@ def save_levels_nu(path, B, nu, du2d, levels, layer_weight, valley, p, gate,
     out = {
         "model": model,
         "n_layers": p.n_layers,
+        "stacking": p.stacking,
         "B_T": B,
         "nu": nu,
         "dU_eV": du2d,
@@ -275,7 +339,8 @@ def save_levels_nu(path, B, nu, du2d, levels, layer_weight, valley, p, gate,
             "n_levels": "valid entries along dim 3 at each (B, nu)",
         },
         "readme": (
-            f"Landau levels of ABC {p.n_layers}-layer graphene on a "
+            f"Landau levels of {_stack_word(p)} {p.n_layers}-layer "
+            "graphene on a "
             "(B, filling) grid. "
             "Single back gate, so dU is set by nu and B via "
             "dU = nu*(e*B/h)/kappa and varies across the grid -- see dU_eV. "
@@ -284,7 +349,7 @@ def save_levels_nu(path, B, nu, du2d, levels, layer_weight, valley, p, gate,
             "fraction on each layer, bottom first, and valley is +1 for K, "
             "-1 for K'. No broadening is applied here: build the DOS in "
             "MATLAB so the linewidth stays a free parameter."
-            + CNP_NOTE + LAYER_NOTE + " " + note),
+            + CNP_NOTE + LAYER_NOTE + STACKING_NOTE + " " + note),
     }
     savemat(str(path), out, do_compression=True)
     return path
@@ -322,6 +387,7 @@ def save_levels(path, B, du, levels, layer_weight, p, model, extra=None,
     out = {
         "model": model,
         "n_layers": p.n_layers,
+        "stacking": p.stacking,
         "B_T": B,
         "dU_eV": du,
         "dU_meV": du * 1e3,
@@ -337,12 +403,13 @@ def save_levels(path, B, du, levels, layer_weight, p, model, extra=None,
             "n_levels": "number of valid entries along dim 3 at each (B, dU)",
         },
         "readme": (
-            f"Landau levels of ABC {p.n_layers}-layer graphene on a (B, dU) "
+            f"Landau levels of {_stack_word(p)} {p.n_layers}-layer "
+            "graphene on a (B, dU) "
             "grid, both valleys merged and sorted by energy, NaN-padded "
             "along the third dimension to the maximum level count. Use "
             "n_levels to find the valid entries. layer_weight, if present, "
             "is the fraction of each level on each layer, bottom first; rows "
-            "sum to 1." + CNP_NOTE + LAYER_NOTE),
+            "sum to 1." + CNP_NOTE + LAYER_NOTE + STACKING_NOTE),
     }
     if W is not None:
         out["layer_weight"] = W

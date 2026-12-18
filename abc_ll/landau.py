@@ -1,9 +1,14 @@
-"""Landau-level Hamiltonians for ABC (rhombohedral) multilayer graphene, at
+"""Landau-level Hamiltonians for multilayer graphene, ABC or ABAB, at
 several levels of approximation, plus a solver.
 
-The number of layers is a free parameter, carried on ``ABCParams.n_layers``
-(default 3).  Everything below -- matrix size, bandwidth, basis-size
-heuristic, layer bookkeeping, truncation caps -- derives from it.
+The number of layers and the stacking order are both free parameters,
+carried on ``ABCParams`` as ``n_layers`` (default 3) and ``stacking``
+(default ``"ABC"``).  Everything below -- matrix size, bandwidth, basis-size
+heuristic, layer bookkeeping, truncation caps -- derives from them.
+
+The ``two_band_*`` models exist for ABC only; the builders raise under
+Bernal stacking rather than return a 2x2 matrix for a stack whose
+low-energy subspace is ``N``-dimensional.  See :mod:`abc_ll.stacking`.
 
 Ladder-operator conventions
 ---------------------------
@@ -45,9 +50,10 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.linalg import eig_banded
 
-from . import models
-from .models import DENSE_MODELS, MODELS, canonical, layer_of, n_bands
+from . import models, stacking
+from .models import DENSE_MODELS, MODELS, layer_of, n_bands
 from .params import ABCParams, layer_potentials, stack_couplings
+from .stacking import require_model
 
 __all__ = [
     "MODELS", "DENSE_MODELS", "ladder", "pi_matrices", "h_full", "h_chiral",
@@ -84,7 +90,12 @@ def h_chiral(B, du, p: ABCParams, n_ll=256, valley=1):
     truncated oscillator basis ``(a^dg)^N`` has exactly ``N`` zero modes,
     which is where the ``4N``-fold zero-mode multiplet (N orbital x 2 spin
     x 2 valley) comes from.
+
+    Rhombohedral only.  A Bernal stack also has ``N`` zero modes, but they
+    come from ``floor(N/2)`` bilayer blocks plus a monolayer one -- not from
+    a single ``N``-chiral touching -- and there is no 2x2 model for it.
     """
+    require_model(p.stacking, "two_band_minimal")
     omega = float(p.omega(B))
     vpi, vpid = pi_matrices(n_ll, valley, omega)
     eye = np.eye(n_ll)
@@ -115,6 +126,8 @@ def h_two_band(B, du, p: ABCParams, n_ll=256, valley=1, minimal=False):
     """
     if minimal:
         return h_chiral(B, du, p, n_ll, valley)
+
+    require_model(p.stacking, "two_band")
 
     import operator
 
@@ -166,7 +179,11 @@ def h_two_band_folded(B, du, p: ABCParams, n_ll=256, valley=1, minimal=False,
     Comparing ``two_band`` against this isolates the error of the ``pi ->
     ladder`` substitution; comparing this against ``full`` isolates the
     error of restricting to two bands at all.
+
+    Rhombohedral only: ``(A1, BN)`` is the whole low-energy subspace for ABC
+    and only two of its ``N`` members for Bernal.
     """
+    require_model(p.stacking, "two_band_folded")
     h = h_full(B, du, p, n_ll=n_ll, valley=valley, minimal=minimal)
     n = n_ll
     ns = p.n_sites
@@ -194,7 +211,7 @@ _BUILDER = {
 
 def build(model: str, B, du, p: ABCParams, n_ll=256, valley=1):
     """Dispatch to the requested model's Landau-level Hamiltonian."""
-    return _BUILDER[canonical(model)](B, du, p, n_ll, valley)
+    return _BUILDER[models.require_for(model, p)](B, du, p, n_ll, valley)
 
 
 # ------------------------------------------------------------------ solver
@@ -242,6 +259,7 @@ class Levels:
     model: str
     n_ll: int
     n_layers: int = 3
+    stacking: str = "ABC"       # "ABC" (rhombohedral) or "ABA" (Bernal)
     n_dropped: int = 0          # states rejected as truncation artefacts
     #: ``(n_levels, n_layers)`` fraction of each level's weight on each
     #: layer, bottom first.  Rows sum to 1.  ``None`` unless the solve
@@ -304,7 +322,7 @@ def solve_levels_vals(
     own, so it is only safe behind :func:`solve_auto`, which compares two
     basis sizes instead.
     """
-    model = canonical(model)
+    model = models.require_for(model, p)
     nb = n_bands(model, p.n_layers)
     lo, hi = _as_range(window, e_range)
     h = build(model, B, du, p, n_ll=n_ll, valley=valley)
@@ -337,7 +355,7 @@ def solve_levels(
     the basis truncation.  Computes eigenvectors, so it is ~20x more expensive
     than :func:`solve_levels_vals`.
     """
-    model = canonical(model)
+    model = models.require_for(model, p)
     nb = n_bands(model, p.n_layers)
     lo, hi = _as_range(window, e_range)
     h = build(model, B, du, p, n_ll=n_ll, valley=valley)
@@ -373,6 +391,7 @@ def solve_levels(
         model=model,
         n_ll=n_ll,
         n_layers=p.n_layers,
+        stacking=p.stacking,
         n_dropped=int(np.sum(~keep)),
         layer_weight=lw,
     )
@@ -398,51 +417,85 @@ def suggest_n_ll(model: str, B: float, p: ABCParams, window: float = 0.3,
     splits the cubic touching into three Dirac cones with a small velocity,
     and the closely spaced levels around them can easily double or triple the
     level count inside a given window.
+
+    **Bernal branch.**  A Bernal stack has no ``k^N`` flattening: it is
+    ``floor(N/2)`` *quadratic* bilayer blocks plus, for odd N, a Dirac one.
+    A block with interlayer coupling ``g = lam * gamma1`` has levels
+    ``E_n ~ omega^2 n / g``, so the block that puts the most levels inside
+    the window is the **most strongly** coupled one,
+    ``lam_max = 2 cos(pi/(N+1))``
+    (:func:`abc_ll.stacking.densest_block_coupling`) -- heavier band, closer
+    spacing.  Hence ``n ~ window lam_max gamma1 / omega^2``, taken against
+    the Dirac estimate for the remote bands and, at odd N, the monolayer
+    block.
+
+    Using ``lam_min`` here instead was a real bug, caught by
+    `scripts/calibrate_truncation.py`: it undersized the basis so badly that
+    28 levels at N = 4 and 60 at N = 6 were still moving between basis
+    sizes.
+
+    The ABC branch is reached by exactly the same arithmetic as before, so
+    the basis sizes `tests/test_regression_n3.py` pins do not move.
     """
     n_layers = p.n_layers
     omega = float(p.omega(B))
-    n_chiral = (window * p.gamma1 ** (n_layers - 1)
-                / omega ** n_layers) ** (2.0 / n_layers)
     n_dirac = (window / omega) ** 2
-    n = safety * max(n_chiral, n_dirac)
+    if p.stacking == "ABA":
+        lam_max = stacking.densest_block_coupling(n_layers)
+        n_block = window * lam_max * p.gamma1 / omega ** 2
+        n = safety * max(n_block, n_dirac)
+    else:
+        n_chiral = (window * p.gamma1 ** (n_layers - 1)
+                    / omega ** n_layers) ** (2.0 / n_layers)
+        n = safety * max(n_chiral, n_dirac)
     return int(np.clip(np.ceil(n), n_min, n_max))
 
 
-#: Truncation artefacts, as a function of the layer count.
+#: Truncation artefacts, as a function of the layer count and the stacking.
 #:
-#: Cutting the ladder leaves the rhombohedral dimer chain with dangling
-#: links, which produce a few spurious SSH-like states near E = 0.  The
-#: count is a property of the chain, so it grows with the number of layers:
-#: at N = 3 it was measured at 3 per valley for the full model, and the caps
-#: below were 6 and 8.  Both are now ``per_layer * N + slack``, calibrated by
+#: Cutting the ladder leaves the dimer chain with dangling links, which
+#: produce a few spurious SSH-like states near E = 0.  The count is a
+#: property of the chain, so it grows with the number of layers: at N = 3 it
+#: was measured at 3 per valley for the ABC full model, and the caps below
+#: were 6 and 8.  Both are ``per_layer * N + slack``, calibrated by
 #: `scripts/calibrate_truncation.py` and pinned by
 #: `tests/test_multilayer.py::test_truncation_caps_are_calibrated`.
+#:
+#: A Bernal chain has the same length but a different topology -- the bond
+#: alternates slot, so the dangling link at each end sits on the other
+#: sublattice -- so the counts were measured separately rather than assumed
+#: to carry over.  They came out **the same**: exactly N per valley at
+#: N = 1, 2, 3, 4, 6 for both ``full`` and ``full_minimal``, so the ABC caps
+#: are reused.  `scripts/calibrate_truncation.py` sweeps both stackings and
+#: its docstring records the measurement; the dicts below are keyed by
+#: stacking anyway, so a future divergence has somewhere to go.
 #:
 #: Getting these wrong is the most dangerous single failure mode in the
 #: package: too low and `solve_auto` raises on a perfectly good solve, too
 #: high and spurious levels reach the DOS as horizontal stripes that look
 #: like physics.  So they are measured, not guessed.
-_DROP_PER_LAYER = 2
-_ARTIFACT_PER_LAYER = 2
-_ARTIFACT_SLACK = 2
+_DROP_PER_LAYER = {"ABC": 2, "ABA": 2}
+_ARTIFACT_PER_LAYER = {"ABC": 2, "ABA": 2}
+_ARTIFACT_SLACK = {"ABC": 2, "ABA": 2}
 
 
-def drop_floor(n_layers: int) -> int:
+def drop_floor(n_layers: int, stack: str = "ABC") -> int:
     """A converged solve still rejects this many genuine edge states.
 
     More than this means the basis is too small.  ``6`` at ``n_layers = 3``,
     which is what the trilayer code used.
     """
-    return _DROP_PER_LAYER * int(n_layers)
+    return _DROP_PER_LAYER[stacking.canonical(stack)] * int(n_layers)
 
 
-def artifact_cap(n_layers: int) -> int:
+def artifact_cap(n_layers: int, stack: str = "ABC") -> int:
     """Unmatched levels the fast path tolerates as truncation artefacts.
 
     More than this means the basis is genuinely too small, not merely
     truncated.  ``8`` at ``n_layers = 3``.
     """
-    return _ARTIFACT_PER_LAYER * int(n_layers) + _ARTIFACT_SLACK
+    s = stacking.canonical(stack)
+    return _ARTIFACT_PER_LAYER[s] * int(n_layers) + _ARTIFACT_SLACK[s]
 
 #: When the fast path sees *zero* unmatched levels, its artefact detector is
 #: blind and it must hand over to the eigenvector path -- see `solve_auto`.
@@ -465,7 +518,37 @@ def artifact_cap(n_layers: int) -> int:
 #: exact agreement -- which is the production model, the only one the DOS
 #: maps use.  Everything else takes the eigenvector path, which is cheap for
 #: a two-band model anyway (N times smaller in each dimension).
-FAST_SAFE = frozenset({"full"})
+#:
+#: Entries are ``(stacking, model)`` pairs, because the argument above is
+#: about the dimer chain and the Bernal chain is a different chain.
+#: `scripts/calibrate_truncation.py` measures whether the detector is blind
+#: for each; membership here means it is not.
+#:
+#: **ABA is deliberately absent, and it is partial blindness that keeps it
+#: out.**  `calibrate_truncation.py` reports the Bernal full model seeing
+#: exactly N unmatched levels at every N >= 2, the same as ABC, so by that
+#: test it looks safe.  It is not.  At N = 3, dU = 0 and every field tried,
+#: the fast path returns one level more than the eigenvector path, and the
+#: extra one sits at *exactly* ``-gamma2/2`` (+0.010000000 eV with the
+#: default parameters): cutting the ladder leaves the vertically aligned
+#: non-dimer pair A1-A3 dangling, and that pair's eigenvalue is pinned to
+#: ``+-gamma2/2`` in every basis size, so matching across basis sizes can
+#: never see it drift.  The eigenvector path rejects it correctly and
+#: returns 36 levels from n_ll = 200 all the way to 1000.
+#:
+#: It shows up only at exactly dU = 0 (by dU = 2 meV the pair has moved and
+#: the matching catches it) and only at N = 3 -- but dU = 0 is on every
+#: exported grid, so it would put a spurious horizontal stripe straight
+#: across the fan, which is the exact failure this whole mechanism exists to
+#: prevent.  N = 4 and N = 6 were measured exact to 3e-16, but ABC
+#: `full_minimal` is excluded for partial blindness on the same grounds and
+#: ABA is treated the same way.  Re-admitting it is a decision to take
+#: deliberately, with a measurement, not by assuming the ABC result carries
+#: over.
+#:
+#: Cost of the exclusion is smaller than it looks: anything asking for layer
+#: weights already forces ``fast=False``, and both production exporters do.
+FAST_SAFE = frozenset({("ABC", "full")})
 
 
 def _common(b, a, tol):
@@ -509,13 +592,13 @@ def solve_auto(
 
     Raises ``RuntimeError`` if convergence is not reached and ``strict``.
     """
-    model = canonical(model)
+    model = models.require_for(model, p)
     lo, hi = _as_range(window, e_range)
     w_size = max(abs(lo), abs(hi))
     n = n_ll if n_ll is not None else suggest_n_ll(model, B, p, w_size)
-    cap = artifact_cap(p.n_layers)
+    cap = artifact_cap(p.n_layers, p.stacking)
     if fast is None:
-        fast = model in FAST_SAFE
+        fast = (p.stacking, model) in FAST_SAFE
     if layers:
         # layer weights come from the eigenvectors, which the fast
         # eigenvalue-only path never forms
@@ -549,7 +632,8 @@ def solve_auto(
             if n_art <= cap:
                 return Levels(energy=keep, B=float(B), du=float(du),
                               valley=int(valley), model=model, n_ll=m,
-                              n_layers=p.n_layers, n_dropped=n_art)
+                              n_layers=p.n_layers, stacking=p.stacking,
+                              n_dropped=n_art)
             n, a = 2 * n, solve_levels_vals(model, B, du, p, n_ll=2 * n,
                                             valley=valley, e_range=(lo, hi))
         else:
@@ -558,16 +642,17 @@ def solve_auto(
                     f"{model} at B={B} T, du={du} eV, valley={valley}: "
                     f"{n_art} levels still unmatched between basis sizes "
                     f"after {max_doublings} doublings (n_ll={n}); expected at "
-                    f"most {cap} truncation artefacts (n_layers="
-                    f"{p.n_layers}). Narrow the energy range or raise "
-                    f"`max_doublings`.")
+                    f"most {cap} truncation artefacts ({p.stacking}, "
+                    f"n_layers={p.n_layers}). Narrow the energy range or "
+                    f"raise `max_doublings`.")
             return Levels(energy=keep, B=float(B), du=float(du),
                           valley=int(valley), model=model, n_ll=n,
-                          n_layers=p.n_layers, n_dropped=n_art)
+                          n_layers=p.n_layers, stacking=p.stacking,
+                          n_dropped=n_art)
 
     cur = solve_levels(model, B, du, p, n_ll=n, valley=valley,
                        e_range=(lo, hi), layers=layers)
-    floor = drop_floor(p.n_layers)
+    floor = drop_floor(p.n_layers, p.stacking)
     for _ in range(max_doublings):
         if cur.n_dropped <= floor:
             break

@@ -114,6 +114,7 @@ if __name__ == "__main__":
     out = {
         "model": MODEL,
         "n_layers": NLAYERS,
+        "stacking": P.stacking,
         "dU_eV": du, "dU_meV": du * 1e3,
         "cnp_eV": cnp, "cnp_meV": cnp * 1e3,
         "hbarv_kx_eV": kx_ev,
@@ -132,16 +133,19 @@ if __name__ == "__main__":
             "cnp_eV": "charge-neutrality energy -- not zero for the full model",
         },
         "readme": (
-            f"Zero-field band structure and DOS for ABC {NLAYERS}-layer "
-            "graphene, on "
-            "the same dU grid as the matching levels_<model>.mat, so the same "
+            f"Zero-field band structure and DOS for "
+            f"{'ABAB (Bernal)' if P.stacking == 'ABA' else 'ABC'} "
+            f"{NLAYERS}-layer graphene, on "
+            "the same dU grid as the matching levels file, so the same "
             "index selects the same physical point. Bands are a cut at "
             "ky = 0 with kx of both signs, since trigonal warping makes the "
             "two directions inequivalent. The DOS is a full 2D k integral, "
             "using C3 symmetry and time reversal to cut the cost, in the "
-            "same units as the Landau-level DOS so the two are comparable."),
+            "same units as the Landau-level DOS so the two are comparable."
+            + matio.STACKING_NOTE),
     }
-    path = os.path.join(CACHE, matio.data_name("zerofield", MODEL, NLAYERS))
+    path = os.path.join(CACHE, matio.data_name("zerofield", MODEL, NLAYERS,
+                                               stacking=P.stacking))
     step(f"writing {path} (compressed, this is not instant)")
     savemat(path, out, do_compression=True)
     print(f"  wrote {path}")

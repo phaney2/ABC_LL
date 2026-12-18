@@ -1,17 +1,25 @@
 """Shared command-line handling for the exporters.
 
-Every exporter takes the same two things -- which model, and how many layers
--- and they have to agree on how those are spelled or the MATLAB side loads
-the wrong file.  So it is done once, here.
+Every exporter takes the same three things -- which model, how many layers,
+and which stacking -- and they have to agree on how those are spelled or the
+MATLAB side loads the wrong file.  So it is done once, here.
 
     python3 scripts/export_for_matlab.py full
     NLAYERS=6 python3 scripts/export_for_matlab.py full
     python3 scripts/export_for_matlab.py full 6
+    python3 scripts/export_for_matlab.py full 4 ABA
+    STACKING=ABA python3 scripts/export_for_matlab.py full 4
 
 The model may be given as the first positional argument or as ``MODEL`` in
 the environment, in any of the spellings `abc_ll.models` accepts (``full``,
 ``six_band``, ``6band``, ``2band``, ...).  The layer count may be the second
-positional argument or ``NLAYERS``; it defaults to 3.
+positional argument or ``NLAYERS``; it defaults to 3.  The stacking may be
+the third positional argument or ``STACKING``; it defaults to ``ABC``, and
+``ABAB``/``bernal``/``rhombohedral`` are accepted spellings.
+
+A ``two_band_*`` model under ABA is rejected here, before any work is done:
+a Bernal stack has one non-dimer site per layer, so its low-energy subspace
+is ``n_layers``-dimensional and there is nothing to project onto.
 """
 
 from __future__ import annotations
@@ -22,7 +30,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from abc_ll import dos, models  # noqa: E402
+from abc_ll import dos, models, stacking  # noqa: E402
 from abc_ll.params import DEFAULT  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -68,12 +76,27 @@ def parse(default_model="full", argv=None):
     if n_layers < 1:
         raise SystemExit(f"NLAYERS must be at least 1, got {n_layers}")
 
-    p = DEFAULT.with_(n_layers=n_layers)
+    raw_stack = pos[2] if len(pos) > 2 else os.environ.get("STACKING", "ABC")
+    raw_stack = (raw_stack.split("=", 1)[1]
+                 if raw_stack.upper().startswith("STACKING=") else raw_stack)
+    try:
+        stack = stacking.canonical(raw_stack)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+
+    # Fail here rather than three hours into a grid.
+    try:
+        stacking.require_model(stack, model)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+
+    p = DEFAULT.with_(n_layers=n_layers, stacking=stack)
     return model, models.params_for(model, p)
 
 
 def banner(model, p, what):
-    return (f"{model} ({p.n_layers} layers, {p.n_sites}-site basis): {what}")
+    return (f"{model} ({p.stacking}, {p.n_layers} layers, "
+            f"{p.n_sites}-site basis): {what}")
 
 
 #: Half-width of the refined dU window at the trilayer, eV.  Scaled by

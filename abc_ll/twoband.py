@@ -1,5 +1,12 @@
 """The *extended* analytic two-band model, for any layer count.
 
+**Rhombohedral only.**  Everything here projects onto the two chain ends
+``(A1, BN)``.  A Bernal stack has one non-dimer site per layer, so there are
+``N`` low-energy sites and no two of them are privileged; the folding below
+would silently discard ``N - 2`` bands sitting at the same energy as the two
+it keeps.  :func:`extended_two_band` raises for ``stacking = "ABA"``.
+
+
 The chiral model (``two_band_minimal``) is one line and lives in the two
 builders directly.  This module holds the version that additionally keeps
 the corrections of the same order as the features of interest below ~20 meV.
@@ -125,6 +132,10 @@ def extended_two_band(vpi, vpid, eye, du, p: ABCParams, matmul):
     Returns the two diagonal entries and the upper off-diagonal, so the
     caller can assemble them in its own layout.
     """
+    from .stacking import require_model
+
+    require_model(p.stacking, "two_band")
+
     n = p.n_layers
     if n < 2:
         raise ValueError(

@@ -40,7 +40,7 @@ def _import_exporters(argv, env, monkeypatch, tmp_path):
     """
     monkeypatch.setattr(sys, "argv", ["prog"] + list(argv))
     for k in ("NDU", "DU_REFINE_LEV", "DU_MAX", "DU_FINE", "NLAYERS",
-              "MODEL", "SCREENING"):
+              "MODEL", "SCREENING", "STACKING"):
         monkeypatch.delenv(k, raising=False)
     for k, v in env.items():
         monkeypatch.setenv(k, v)

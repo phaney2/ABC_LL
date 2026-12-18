@@ -13,6 +13,13 @@ contributes ``e^{-i m theta}`` and a term in ``|v pi|^{2m}`` contributes
 nothing (isotropic).  So the harmonic index separates the chiral terms from
 the isotropic ones, which a fit along a single k-axis cannot do.
 
+**Rhombohedral only, and it takes no stacking argument.**  The two-band
+model exists only for ABC -- a Bernal stack has one non-dimer site per
+layer, so its low-energy subspace is ``n_layers``-dimensional and there is
+nothing to fold onto.  Everything here builds its own
+``DEFAULT.with_(n_layers=n)``, which is ABC; handing it Bernal parameters
+would raise in `bands.h_two_band_folded_k` rather than produce a number.
+
 Run:  python3 -u scripts/extract_two_band.py
 """
 

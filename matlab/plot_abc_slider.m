@@ -28,6 +28,15 @@ nlayers    = 6;             % layers in the stack. Picks the data files and
                             %   python3 scripts/export_for_matlab.py full 6
                             %   python3 scripts/export_zerofield.py full 6
 
+stacking  = 'ABC';       % 'ABC' (rhombohedral) | 'ABA' (Bernal).  Picks the
+                         % data file, and goes in the title: a plot that does
+                         % not say which stack it is can be silently wrong,
+                         % the same argument as nlayers.  ABA has no two-band
+                         % model -- there are nlayers low-energy sites, not
+                         % two -- so '2band' is dropped from MODELS when it is
+                         % selected.  Generate matching data with
+                         %   python3 scripts/export_for_matlab.py full 6 ABA
+
 GAMMA0     = 2.0e-4;        % broadening at 1 T, in eV
 SCALING    = 'sqrtB';       % 'sqrtB' -> gamma = GAMMA0*sqrt(B) | 'const'
 LINESHAPE  = 'gaussian';    % 'gaussian' | 'lorentzian'
@@ -71,6 +80,19 @@ here = fileparts(mfilename('fullpath'));
 % beyond it, drifting the two diagonals apart by ~4 meV per index and
 % thinning the fan by ~40%. Measured in 70-120 meV at 12 T, dU = 150 meV:
 % Onsager predicts 7.2 levels, minimal gives 7, extended gives 4.
+
+% ABA has no two-band model: a Bernal stack has one non-dimer site per
+% layer, so its low-energy subspace is nlayers-dimensional and there is
+% nothing for a two-band projection to project onto.  Drop it rather than
+% offer a file that will never exist.
+if any(strcmpi(stacking, {'ABA', 'ABAB', 'bernal'}))
+    MODELS = MODELS(~ismember(MODELS, {'2band', '2band_minimal'}));
+    if any(strcmp(model, {'2band', '2band_minimal'}))
+        model = '6band';
+    end
+end
+stacklab = sprintf('%s %dL', upper(stacking), nlayers);
+
 tags = struct('x6band','full','x6band_minimal','full_minimal', ...
               'x2band','two_band_minimal');
 
@@ -83,8 +105,8 @@ DAT = struct('name', MODELS, 'tag', [], 'S', [], 'Z', []);
 for q = 1:nM
     tg = tags.(['x' MODELS{q}]);
     DAT(q).tag = tg;
-    DAT(q).S = abc_datafile('levels',    tg, nlayers);
-    DAT(q).Z = abc_datafile('zerofield', tg, nlayers);
+    DAT(q).S = abc_datafile('levels',    tg, nlayers, '', stacking);
+    DAT(q).Z = abc_datafile('zerofield', tg, nlayers, '', stacking);
 end
 
 % Every model must share one dU grid, otherwise the slider index means
@@ -325,7 +347,7 @@ redraw(i0);
         title(tl, sprintf(['%s:  \\DeltaU = %.1f meV,   V_g = %.1f V,   ' ...
             'filling = %.2f / cell   (n = %.3g cm^{-2})\n' ...
             '\\gamma = %.2f meV%s, %s.   lever arm \\times%.3g for screening'], ...
-            strrep(MODELS{iM},'_','\_'), du(k)*1e3, Vg(k), fill(k), n_m2(k)/1e4, ...
+            [stacklab '  ' strrep(MODELS{iM},'_','\_')], du(k)*1e3, Vg(k), fill(k), n_m2(k)/1e4, ...
             GAMMA0*1e3, tex_scaling(SCALING), LINESHAPE, SCREENING));
     end
 end

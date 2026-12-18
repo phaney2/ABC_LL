@@ -17,6 +17,7 @@ import numpy as np
 
 from . import models
 from .params import ABCParams, layer_potentials, stack_couplings
+from .stacking import require_model
 
 
 def vpi_scalar(kx, ky, p: ABCParams, valley=1):
@@ -48,8 +49,10 @@ def h_chiral_k(kx, ky, du, p: ABCParams, valley=1):
     """Zero-field chiral two-band model; mirrors :func:`landau.h_chiral`.
 
     ``H = [[-du/2, (v pi^dg)^N / (-gamma1)^(N-1)], [h.c., +du/2]]`` on the
-    two chain-end sites ``(A1, BN)``.
+    two chain-end sites ``(A1, BN)``.  Rhombohedral only -- there are no two
+    chain ends in a Bernal stack.
     """
+    require_model(p.stacking, "two_band_minimal")
     vpid = np.conj(vpi_scalar(kx, ky, p, valley))
     u = layer_potentials(du, p.n_layers)
     x = vpid ** p.n_layers / (-p.gamma1) ** (p.n_layers - 1)
@@ -67,6 +70,8 @@ def h_two_band_k(kx, ky, du, p: ABCParams, valley=1, minimal=False):
     """
     if minimal:
         return h_chiral_k(kx, ky, du, p, valley)
+
+    require_model(p.stacking, "two_band")
 
     from .twoband import extended_two_band
 
@@ -87,7 +92,13 @@ def h_two_band_folded_k(kx, ky, du, p: ABCParams, valley=1, minimal=False,
     is the reference the analytic two-band models in :mod:`twoband` are
     derived against and tested against: it is exact for states at ``e_fold``
     and needs no derivation at all.
+
+    Rhombohedral only.  The subspace it folds onto is ``(A1, BN)``; the
+    Bernal low-energy subspace is ``n_layers``-dimensional, so folding onto
+    two sites there would throw away ``N - 2`` bands that live at the same
+    energy as the two it keeps.
     """
+    require_model(p.stacking, "two_band_folded")
     h = h_full_k(kx, ky, du, p, valley, minimal)
     ns = p.n_sites
     lo = np.array([0, ns - 1])
@@ -116,7 +127,7 @@ _K_BUILDER = {
 
 def build_k(model: str, kx, ky, du, p: ABCParams, valley=1):
     """Dispatch to the requested model's zero-field Hamiltonian."""
-    return _K_BUILDER[models.canonical(model)](kx, ky, du, p, valley)
+    return _K_BUILDER[models.require_for(model, p)](kx, ky, du, p, valley)
 
 
 def bands(model: str, kx, ky, du, p: ABCParams, valley=1):

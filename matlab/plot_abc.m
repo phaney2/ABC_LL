@@ -48,6 +48,17 @@ nlayers    = 6;             % number of graphene layers in the stack.  Picks
                             % matching data with
                             %   python3 scripts/export_for_matlab.py full 6
 
+
+stacking   = 'ABC';         % 'ABC' (rhombohedral) | 'ABA' (Bernal).  Picks
+                            % the data file, and goes in the title: a plot
+                            % that does not say which stack it is can be
+                            % silently wrong, the same argument as nlayers.
+                            % ABA has no two-band model -- there are nlayers
+                            % low-energy sites, not two -- so the '2band'
+                            % entry is dropped from MODELS below when it is
+                            % selected.  Generate matching data with
+                            %   python3 scripts/export_for_matlab.py full 6 ABA
+
 MODELS     = {'2band', '6band_minimal', '6band'};   % 'ndos': popup contents
 
 SCREENING  = 1;             % 'ndos': interlayer screening on the gate lever
@@ -164,6 +175,20 @@ DECADES    = 4;             % 'Edos': log floor, decades below the peak
 % ======================================================================
 
 here = fileparts(mfilename('fullpath'));
+
+% ABA has no two-band model: a Bernal stack has one non-dimer site per
+% layer, so its low-energy subspace is nlayers-dimensional and there is
+% nothing for a two-band projection to project onto.  Drop it rather than
+% let the popup offer a file that will never exist.
+if strcmpi(stacking, 'ABA') || strcmpi(stacking, 'ABAB') || ...
+        strcmpi(stacking, 'bernal')
+    MODELS = MODELS(~ismember(MODELS, {'2band', '2band_minimal'}));
+    if any(strcmp(model, {'2band', '2band_minimal'}))
+        model = '6band';
+    end
+end
+stacklab = sprintf('%s %dL', upper(stacking), nlayers);
+
 tags = struct('x6band', 'full', 'x6band_minimal', 'full_minimal', ...
               'x2band', 'two_band_minimal');   % see plot_abc_slider.m:
                              % the extended two-band model's dU correction
@@ -187,7 +212,7 @@ ax = []; cb = []; note = [];
 switch lower(datatoplot)
 % ---------------------------------------------------------------- Edos
 case 'edos'
-    [S, f] = abc_datafile('levels', tag, nlayers);
+    [S, f] = abc_datafile('levels', tag, nlayers, '', stacking);
     fprintf('%s   %s   %s\n', datatoplot, model, f);
 
     B = S.B_T(:);
@@ -243,7 +268,7 @@ case 'edos'
     yline(S.cnp_meV(iu), 'w-', 'Alpha', 0.5);
     xlabel('magnetic field  B  (T)');
     ylabel('energy  E  (meV)');
-    title([strrep(model, '_', '\_') ',  \DeltaU = ' ...
+    title([stacklab '  ' strrep(model, '_', '\_') ',  \DeltaU = ' ...
            num2str(S.dU_meV(iu), '%.0f') ' meV,  ' ...
            '\gamma = ' num2str(GAMMA0*1e3, '%.2f') ' meV' ...
            scaling_tex(SCALING) ', ' LINESHAPE layer_tag(TOP_LAYER)]);
@@ -357,7 +382,7 @@ end
             error('abc:model', 'model must be 6band, 6band_minimal or 2band');
         end
         t  = tags.(['x' want]);
-        [Lnew, ff] = abc_datafile('levels', t, nlayers);
+        [Lnew, ff] = abc_datafile('levels', t, nlayers, '', stacking);
         need = {'energy_eV', 'n_levels', 'cnp_eV', 'n_m2', 'filling_moire', ...
                 'energy_window_eV'};
         for q = 1:numel(need)
@@ -547,7 +572,7 @@ end
         xline(ax, 0, '-', 'Color', [NU_COLOR NU_ALPHA], 'LineWidth', NU_LW);
         xlabel(ax, 'gate filling  (states per moire cell)');
         ylabel(ax, 'magnetic field  B  (T)');
-        title(ax, {[strrep(model, '_', '\_') ':  dn/d\mu at E_F' ...
+        title(ax, {[stacklab '  ' strrep(model, '_', '\_') ':  dn/d\mu at E_F' ...
                     layer_tag(TOP_LAYER) '.   \gamma = ' ...
                     num2str(GAMMA0*1e3, '%.3g') ' meV' ...
                     scaling_tex(SCALING) ', ' LINESHAPE ...

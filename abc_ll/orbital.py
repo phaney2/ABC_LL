@@ -1,4 +1,4 @@
-"""Modern-theory orbital magnetization of ABC multilayers, valley by valley.
+"""Modern-theory orbital magnetization of multilayers, valley by valley.
 
 This is a **zero-field** quantity.  It answers "how much orbital magnetic
 moment does one valley carry when the chemical potential sits at mu", which is
@@ -74,6 +74,43 @@ pinned numerically two ways, both in ``tests/test_orbital.py``:
    the occupied low-energy band with mu in the gap, ``C = 2 pi * int d2k/(2
    pi)^2 Omega`` must come out at ``-xi * N/2`` for an N-layer chiral touching.
    That is a known half-integer, measured here, not assumed.
+
+   That calibration is **rhombohedral, and it does not carry over to
+   Bernal.**  The natural guess -- ``floor(N/2)`` bilayer-like blocks
+   contributing one each, so ``|C| = N/2`` -- was measured and is wrong.
+   Measured ``C_K`` at the CNP, full model, ``scripts/export_orbital.py``:
+
+   =====  ==========  ===========  ================================
+   N      guess       measured     note
+   =====  ==========  ===========  ================================
+   2      -1.0        -0.9994      agrees, but only because a Bernal
+                                   bilayer *is* an ABC bilayer
+   3      -1.5        -2.4655      eta-converges to -2.4899, i.e. -5/2
+   4      -2.0        -0.0119      -> 0 as eta is reduced
+   =====  ==========  ===========  ================================
+
+   (``N = 3`` at dU = 200 meV, ``N = 4`` at dU = 150 meV, ``eta = 1e-3``
+   eV unless stated.)  So do not predict a Bernal Chern number from the
+   layer count; measure it.  The mechanism is **not established** -- see
+   the open question in the project ``CLAUDE.md``.
+
+   Two further Bernal facts, both measured, that the rhombohedral text
+   above silently assumes away:
+
+   * **Odd N has no inversion centre**, so the inversion check
+     ``M_K(dU) = -M_K(-dU)`` does not hold and is skipped, not failed.
+   * **The odd-N "ungapped Dirac block" is a minimal-model statement.**
+     With ``gamma2``, ``gamma5`` and ``delta`` on, that block acquires a
+     mass -- the antisymmetric non-dimer pair sits at ``-gamma2/2`` and
+     the dimer pair at ``-gamma5/2 + delta``, which is a sublattice-
+     asymmetric on-site splitting -- and :func:`band_edges` returns a
+     small *positive*, mesh-converged gap: at N = 3, 1.53 / 2.20 / 3.61
+     meV at dU = 50 / 100 / 200 meV, against 39.7 / 78.6 / 141.4 meV for
+     ABC at the same N and dU.  Set ``gamma2 = gamma5 = delta = 0`` and
+     the gap is exactly 0.0000 at every dU.  It can still go negative at
+     larger odd N (N = 5: -4.12 meV at dU = 50, -1.45 at dU = 100,
+     +0.42 at dU = 200), so check :func:`band_edges` rather than assuming
+     either sign.
 
 Units
 -----

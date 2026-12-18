@@ -22,7 +22,7 @@ model      = '6band';       % which one to start on
                             % ('6band' is the historical name for the full
                             % 2N x 2N model; at nlayers = 6 it is 12x12)
 
-nlayers    = 3;             % layers in the stack. Picks the data files and
+nlayers    = 6;             % layers in the stack. Picks the data files and
                             % the top-layer index. Both files must exist at
                             % this layer count:
                             %   python3 scripts/export_for_matlab.py full 6

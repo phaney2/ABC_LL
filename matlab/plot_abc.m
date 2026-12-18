@@ -41,7 +41,7 @@ model      = '6band';       % '6band' | '6band_minimal' | '2band'
                             % ('6band' is the historical name for the full
                             % 2N x 2N model; at nlayers = 6 it is 12x12)
 
-nlayers    = 3;             % number of graphene layers in the stack.  Picks
+nlayers    = 6;             % number of graphene layers in the stack.  Picks
                             % the data file, the top-layer index and the
                             % Landau filling sequence -- all three, which is
                             % why it is one setting and not three.  Generate

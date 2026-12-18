@@ -36,14 +36,18 @@ per moire cell at dU = 200 meV. Hofstadter physics is deliberately out of scope
 ```
 abc_ll/          params, models, bands (B=0), landau (LL solver), twoband,
                  dos, matio, plotstyle
-abc_ll/semiclassical.py   ABC bands fed to the external Onsager engine
+abc_ll/semiclassical.py   ABC bands fed to the external Onsager engine;
+                 also computes Berry curvature Oz and orbital moment Lz
+                 (Kubo, on a k patch) -- those live HERE, not in the engine
+abc_ll/orbital.py         modern-theory orbital magnetization M(mu) per
+                 valley, B = 0; builds on semiclassical.kubo
 scripts/         exporters + diagnostics; _cli.py parses "<model> <nlayers>"
 scripts/trilayer_only/    superseded / not layer-aware (has its own README)
 matlab/          plot_abc, plot_abc_slider, plot_dos_shifted, plot_gatemap,
                  abc_datafile, abc_nu_lines
 matlab/trilayer_only/     not layer-aware (has its own README)
 tests/           test_validation, test_regression_n3, test_multilayer,
-                 test_semiclassical, test_export_grids
+                 test_semiclassical, test_export_grids, test_orbital
 data/            generated .mat — not small, not in git history by design.
                  Only the fallback: `$ABC_DATA` overrides it, and is the
                  intended setup (generated data belongs outside the repo).
@@ -101,12 +105,41 @@ regenerate only with `tests/make_baseline.py` and a reason).
   angle and is not comparable between samples.
   `dos.moire_gate()` is the older filling-anchored gate, kept because
   the regression baseline locks to it; the two agree to 4.4%.
+- **At N=6 a small displacement field does NOT open a gap.** The valence
+  Mexican hat deepens with N and moves out (`hbar v k ~ 0.26-0.28` eV at
+  N=6 vs ~0.15 at N=3); below `dU ~ 35 meV` its maximum sits above the
+  conduction minimum, so the indirect gap is *negative* and the system is a
+  compensated semimetal. Measured gap: -12.7 meV at dU=5, -1.5 at dU=20,
+  +21.6 at dU=50, +115.1 at dU=200. The trilayer is gapped throughout.
+  Anything assuming a gap at neutrality — quantized valley Chern number,
+  the quantized gap slope, a clean in-gap DOS minimum — is void there.
+  Use `orbital.band_edges`, which returns a negative gap rather than
+  pretending; never infer a gap from the spacing of a sorted state list.
 - `gamma2` only reaches the low-energy pair directly at N=3, where `A1-B3`
   *is* that pair. At N>3 it costs `(v pi^dg)^(N-3)`, so the ~10 meV
   Dirac-splitting story is trilayer-specific. Do not expect it at six
   layers.
 - Gaussian broadening, not Lorentzian: 1/E^2 tails make the in-gap DOS depend
   on the retained energy range.
+- **Orbital magnetization** (`abc_ll/orbital.py`, B = 0) keeps **both** terms
+  of the modern theory, `m_n` and `(e/hbar)(mu-E_n)Omega_n`.
+  **Neither is separately an observable.** For a PH-symmetric two-band model
+  `m_v = -(e/hbar)|d|Omega_v` and `E_v = -|d|`, so the `|d|` weight cancels
+  identically and the integrand is just `(e/hbar) mu Omega_v`. That weight
+  is what makes each term *log-divergent* alone: across patch half-widths
+  0.9 -> 2.8 eV, `M_self` runs 0.771 -> 0.295 (N=3) and 3.463 -> 1.755
+  (N=6) while `M_berry` tracks it to 3-4 decimals and `dM/dmu` converges
+  onto the exact `-N/2` to five decimals. **So there is no cutoff-independent
+  layer-count scaling of `M_self` — do not quote it or read a trend off it.**
+  The physical in-gap result is fixed by the Chern number,
+  `dM/dmu = g_spin (e/hbar) C/(2pi)`, hence exactly *linear* in N. `m_n =
+  -(e/hbar)*Lz_n`; `M` is a 2-D magnetization in amperes, reported in
+  mu_B/nm^2, spin factor 2 included. `M_K = -M_K'` exactly (time reversal),
+  so the total is zero and the content is `2*M_K`. The **absolute** `M` is
+  weakly patch-dependent -- plot `M_rel`, measured from charge neutrality.
+  Needs a much bigger k patch than orbit tracing does (`KMAX_EV = 1.4`, not
+  0.40: the curvature tail puts the valley Chern number 2.4% off at 0.40).
+  dU = 0 is rejected, same gapless-touching reason as the semiclassical fan.
 - The dU axis of the levels and zero-field files is **one shared axis**,
   defined in `_cli.du_axis` (41 points, 10 meV base step at N=3).
   `plot_abc_slider.m` compares the two at 1e-9 and refuses the pair if they
@@ -173,7 +206,26 @@ regenerate only with `tests/make_baseline.py` and a reason).
 ## State
 
 Working and tested at any layer count: the Landau solver, the DOS stage, the
-exporters, and the four live MATLAB plotting tools. 206 tests pass.
+exporters, the orbital-magnetization stage, and the four live MATLAB plotting
+tools. 232 tests; **214 pass, 18 fail** as of 2026-12-17.
+
+All 18 failures are pre-existing and in `test_regression_n3.py`, which
+compares at `atol = 0`. `tools/diag_abc_baseline.py` puts the worst
+relative difference at 4.4e-13 against eps = 2.2e-16, almost all of it in
+`two_band_folded` (dense block inversion, BLAS-dependent rounding) — so it
+is rounding, not physics. The baseline was frozen on different hardware;
+the 96f914d commit message already records that, and the same 18 failed
+there. **Undecided: regenerate the baseline, or loosen the
+`two_band_folded` rows off `atol = 0`.** Until then a real regression would
+hide among these 18.
+
+`scripts/export_orbital.py` (~2 min, zero-field) writes
+`orbital_<model>_<N>L.mat` and a four-panel `.pdf`. It validates itself on
+every run -- time reversal, inversion, the valley Chern number `-xi*N/2`, and
+the quantized gap slope (measured/predicted = 1.00000000) -- and prints a
+patch/mesh/eta convergence table. Trusted; nothing here depends on the
+unresolved semiclassical conduction-band sign, because it never goes through
+the Onsager condition.
 
 Data filenames always carry the layer count — `levels_full_6L.mat`,
 `dosmap_full_6L_g1meV.mat`. Built by `matio.data_name` and

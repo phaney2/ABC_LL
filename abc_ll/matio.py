@@ -57,7 +57,8 @@ def data_name(kind: str, model: str, n_layers: int, suffix: str = "",
               ext: str = ".mat") -> str:
     """Canonical filename for a generated data file.
 
-    ``kind`` is ``levels``, ``dosmap``, ``zerofield`` or ``semiclassical``;
+    ``kind`` is ``levels``, ``dosmap``, ``zerofield``, ``semiclassical`` or
+    ``orbital``;
     ``suffix`` carries anything that makes two files of the same kind
     different datasets rather than different views of one -- the broadening
     a DOS map was built at, or a screening factor.

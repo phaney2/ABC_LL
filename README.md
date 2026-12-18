@@ -34,6 +34,7 @@ abc_ll/dos.py         broadening, filling, chemical potential, DOS,
                       layer projection, moire gate calibration
 abc_ll/models.py      model names, aliases, per-model layer bookkeeping
 abc_ll/twoband.py     the extended analytic two-band model
+abc_ll/orbital.py     modern-theory orbital magnetization vs mu, per valley
 abc_ll/plotstyle.py   plot style and continuous Landau-branch tracing
 abc_ll/matio.py       self-describing .mat export for MATLAB
 scripts/              exporters and diagnostics; _cli.py parses
@@ -152,6 +153,7 @@ Then, cheapest first:
 $PY scripts/calibrate_truncation.py            # artefact counts vs N
 $PY scripts/time_one_point.py full 6           # cost, before a big grid
 $PY scripts/compare_models.py                  # model-error tables
+$PY scripts/export_orbital.py full 3           # orbital magnetization, ~2 min
 $PY scripts/plot_spectra.py                    # Landau fans -> figures/
 $PY scripts/export_for_matlab.py full 6        # levels + DOS map -> .mat
 $PY scripts/export_zerofield.py full 6         # companion zero-field file
@@ -180,6 +182,7 @@ environment variable; these are the ones worth knowing:
 | `SCREENING` | gate-axis fudge factor; tags the filename |
 | `SKIP_LEVELS`, `SKIP_MAP` | run half of `export_for_matlab.py` -- how to smoke-test it cheaply |
 | `ABC_DATA` | where generated `.mat` files are written and read; see [Where the data goes](#where-the-data-goes-abc_data).  Not per-script -- the MATLAB side reads it too |
+| `DU_LIST`, `MU_MAX`, `NMU`, `KMAX_EV`, `NK`, `ETA`, `CONVERGE` | `export_orbital.py` only -- see [Orbital magnetization](#orbital-magnetization) |
 
 Each script's docstring lists its own full set.  A fast end-to-end check of
 the six-layer pipeline -- tiny grid, high field, both products -- which
@@ -225,7 +228,35 @@ Two things to know before concluding a run has died:
 
 ## Status
 
-Working and tested: 206 tests, in four files.
+232 tests in five files.  Measured 2026-12-17 with the semiclassical engine
+present: **214 pass, 18 fail**, all 18 in `test_regression_n3.py` and all
+pre-existing -- see [The n=3 baseline has
+drifted](#the-n3-baseline-has-drifted) immediately below.  (The "206 tests"
+this file used to claim was itself stale; 214 was the count before
+`test_orbital.py` was added.)
+
+### The n=3 baseline has drifted
+
+`test_regression_n3.py` compares against `tests/data/baseline_n3.npz` with
+`atol = 0`, so it fails identically for a 1-ULP wobble and for broken physics.
+It is currently the former.  `tools/diag_abc_baseline.py` (run it with **this
+repository's** interpreter, not `sci`) separates the two:
+
+```
+20 quantities differ.  worst relative = 4.351e-13,  worst ULP = 3159
+```
+
+against `eps = 2.22e-16`.  The affected quantities are almost entirely
+`two_band_folded`, which inverts a dense block and so accumulates rounding
+that depends on the BLAS build and its threading.  The cause is already on
+record in the 96f914d commit message: the baseline was frozen **on different
+hardware**.  **This is rounding, not changed physics.**
+
+It still wants a decision, which has not been made: either regenerate the
+baseline with `tests/make_baseline.py` and record the reason, or give the
+`two_band_folded` rows a tolerance instead of `atol = 0`.  Until then the
+suite does not come back clean, and a genuine regression would hide among
+these 18.
 
 * `tests/test_validation.py` -- the physics, at the default trilayer.
 * `tests/test_regression_n3.py` -- asserts, with `atol = 0`, that making
@@ -239,6 +270,10 @@ Working and tested: 206 tests, in four files.
   caps.
 * `tests/test_semiclassical.py` -- the Onsager route, including the two
   settled conventions (`Bmultiplier = 1`, `vol_M`).
+* `tests/test_orbital.py` -- orbital magnetization, by exact symmetries and
+  exactly known integers only: time reversal, inversion, the valley Chern
+  number, and the quantized gap slope -- plus the six-layer band overlap.
+  18 tests, 31 s.
 
 **`206 passed` (about 4.5 minutes) is the number with the semiclassical
 engine present.  Without it you get `200 passed, 6 skipped`, in about a
@@ -359,6 +394,28 @@ That is why the `dU` axis of an export is no longer a constant.  Running
 six layers over the trilayer's 0.2 eV would cover 40% of the accessible
 range, silently.  See [What comes from the
 experiment](#what-comes-from-the-experiment).
+
+**Six layers is a semimetal at small dU -- a displacement field does not
+immediately open a gap.**  The valence Mexican hat deepens with N and sits
+further out (`hbar v k ~ 0.26-0.28 eV` at N = 6 against ~0.15 eV at N = 3),
+and below `dU ~ 35 meV` its maximum rises *above* the conduction minimum, so
+the indirect gap is negative and the system is a compensated semimetal with
+coexisting electron and hole pockets.  Measured with `orbital.band_edges`:
+
+```
+         dU (meV)     5      20      50     100     200
+  N = 3  gap (meV)  +4.05  +15.72  +39.68  +78.60  +141.38
+  N = 6  gap (meV) -12.73   -1.49  +21.59  +58.68  +115.06
+```
+
+The trilayer is gapped across this whole range, so this is a genuine
+consequence of the layer count.  It matters well beyond the band structure:
+anything that assumes a gap at neutrality -- a quantized valley Chern number,
+the quantized gap slope of the orbital magnetization, a clean in-gap DOS
+minimum -- is **void** at six layers below ~35 meV.  `scripts/export_orbital.py`
+detects it and says `BANDS OVERLAP -- semimetal` rather than reporting an
+unquantized Chern number as if it were a convergence failure.
+`test_six_layers_overlap_at_small_du` pins it.
 
 **gamma2 stops mattering the way it does at N = 3.**  `gamma2` couples
 `A(i)` to `B(i+2)`.  At `N = 3` that single bond *is* the pair of
@@ -860,6 +917,184 @@ perturbed ABC, and it is the main qualitative feature the model cannot
 produce.
 
 
+## Orbital magnetization
+
+A **zero-field** quantity, and the only one in this package that is: how much
+orbital magnetic moment one valley carries when the chemical potential sits at
+`mu`.  `abc_ll/orbital.py` computes it, `scripts/export_orbital.py` drives it.
+
+```
+$PY scripts/export_orbital.py full 3
+DU_LIST=0.05,0.10 NK=800 $PY scripts/export_orbital.py full 6
+```
+
+Three outputs in `$ABC_DATA`:
+
+```
+orbital_full_3L.mat                 mu axis, both terms, density, filling, Chern
+orbital_full_3L.pdf                 four panels against mu and density
+orbital_full_3L_vs_filling.pdf      the Lz term, the Oz term and M, against filling
+```
+
+About **two minutes** at the trilayer defaults, single process -- this is a
+k-grid calculation, not a Landau-level solve, and none of the cost warnings
+elsewhere in this file apply to it.  Six layers is roughly 8x that (a 12x12
+matrix per k-point instead of 6x6).
+
+The filling axis is states per moire cell at the documented 9.45 nm ABC/hBN
+period, carried in the `.mat` as `filling` alongside `moire_cell_area_m2`.
+It is **not transferable between samples** -- it divides by a cell area that
+depends on the twist angle -- so `n_total_cm2` is there too and is the axis
+to compare devices on.  1 state/cell = 1.29e12 cm^-2; the gate reaches
+filling 3.81.
+
+The definition is the modern theory (Xiao, Chang & Niu, RMP 82, 1959 (2010),
+Eq. 3.8), per valley, at `T = 0`:
+
+```
+M(mu) = sum_n int d2k/(2 pi)^2 f_n(k) [ m_n(k) + (e/hbar)(mu - E_n(k)) Omega_n(k) ]
+```
+
+**Both terms are kept.**  They are reported separately as `M_self_K` and
+`M_berry_K`, but read the warning below before using either on its own: a
+calculation that keeps only `int f m_n` does not merely lose magnitude, it
+gets the sign wrong.
+
+### The two terms are individually cutoff-divergent -- only the sum is physical
+
+This is the single most important thing to know about these numbers, and it
+is easy to miss because each term looks perfectly well behaved on its own.
+
+For a particle-hole-symmetric two-band model, `m_v = -(e/hbar)|d| Omega_v`
+and `E_v = -|d|`, so in the integrand
+
+```
+m_v + (e/hbar)(mu - E_v) Omega_v  =  -(e/hbar)|d| Omega_v + (e/hbar)(mu + |d|) Omega_v
+                                  =  (e/hbar) mu Omega_v
+```
+
+**the `|d|` weight cancels exactly.**  That weight is what makes each term
+separately log-divergent -- `int |d| Omega d^2k` diverges logarithmically
+because `|d|` keeps growing while `Omega` falls as `1/k^2` times it.  Measured
+at dU = 100 meV, valley K, mu mid-gap, over patch half-widths 0.9 to 2.8 eV:
+
+```
+  N   kmax_ev   M_self   M_berry   M_total    dM/dmu / (e/hbar) * 2pi
+  3     0.9     0.7706   -0.7578    0.0128           -1.49594
+  3     1.4     0.7177   -0.7068    0.0109           -1.49915
+  3     2.0     0.5855   -0.5757    0.0098           -1.49980
+  3     2.8     0.2946   -0.2857    0.0089           -1.49999
+  6     0.9     3.4629   -3.4273    0.0357           -2.99533
+  6     1.4     3.2565   -3.2230    0.0335           -2.99910
+  6     2.0     2.7858   -2.7535    0.0322           -2.99980
+  6     2.8     1.7551   -1.7238    0.0314           -2.99999
+```
+
+The two terms each fall by a factor of ~2.6 across that range and track each
+other to three or four decimals the whole way.  The mesh is fully converged
+here (nk 250/400/700 agree to 4 decimals), so this is cutoff, not resolution.
+
+**Consequences.**  `M_self` and `M_berry` have no cutoff-independent value and
+no N scaling that survives a change of patch -- at `kmax_ev = 1.4` the ratio
+`M_self(N=6)/M_self(N=3)` is 4.54, at 2.8 it is 5.96.  Do not quote either
+alone, and do not read a layer-count trend off them.  The gap slope is the
+opposite: it converges onto the exact `-N/2` as the patch grows, to five
+decimals, because it is the one combination `|d|` drops out of.
+
+So the physical orbital magnetization in the gap is fixed entirely by the
+valley Chern number, `dM/dmu = g_spin (e/hbar) C/(2 pi)` with `C = -xi N/2`,
+and is therefore **exactly linear in the layer count** -- for the same
+winding reason the Berry curvature is.
+
+### Settings
+
+| | |
+|---|---|
+| `DU_LIST` | comma-separated dU in eV.  Default `0.025,0.05,0.10,0.20` scaled by `(N-1)/2`, so the same *density* range is covered at every layer count.  **dU = 0 is rejected** -- see below |
+| `MU_MAX`, `NMU` | mu axis, half-width in eV about charge neutrality and point count.  Default 0.15 eV, 601 |
+| `KMAX_EV` | k-patch half-width as `hbar v k` in eV.  Default **1.4**, much larger than the 0.40 used for orbit tracing -- see the convergence table |
+| `NK` | points per k axis; the patch is `NK x NK`.  Default 600 |
+| `ETA` | Kubo level-repulsion cutoff, eV.  Default 1e-3 |
+| `CONVERGE` | 1 (default) to run and print the convergence study, 0 to skip |
+
+### Units and sign
+
+`M` is a **two-dimensional** magnetization -- moment per unit area, SI unit
+**A**.  `orbital.to_mub_per_nm2` converts to `mu_B/nm^2`, which is what the
+figure uses.  The spin factor of 2 is included (the Hamiltonian is spinless
+and there is no spin-orbit coupling here, so the two species are degenerate).
+
+The moment is `m_n = -(e/hbar) * Lz_n`, with `Lz` the Kubo sum that
+`abc_ll/semiclassical.py` already computed for the Onsager route and `e > 0`
+the elementary charge.  That sign is derived in the module docstring and then
+*pinned numerically* -- it is not taken on trust.  See the validation below.
+
+### Two things that are exactly true, and one that is not
+
+**`M_K(mu) = -M_K'(mu)`, at every dU.**  Time reversal is unbroken at `B = 0`,
+so the two valley curves are exact mirrors, the total orbital magnetization of
+the sample is zero, and the physical content is the **valley-contrasting**
+moment `M_K - M_K' = 2 M_K`.  Verified to 2.4e-14.
+
+**`M_K(mu; dU) = -M_K(mu; -dU)`**, from centrosymmetry composed with time
+reversal, the same argument as `test_inversion_symmetry` on the spectra.
+Verified to 1.8e-15.
+
+**The absolute `M` is not patch-independent.**  Every occupied deep band
+contributes and a continuum k.p model has no zone boundary to stop the
+integral.  So the exports carry `M_rel = M(mu) - M(mu_CNP)` and **that is what
+should be plotted**; the convergence table below is printed on every run so
+the question is never left open.  In practice both converge acceptably, but
+only `M_rel` is guaranteed to.
+
+### What is validated, and how
+
+Nothing here is checked against a stored number this code produced.
+
+| check | what it pins | measured |
+|---|---|---|
+| time reversal | every sign in the Kubo sum | 2.4e-14 |
+| inversion | the same, independently | 1.8e-15 |
+| **valley Chern number** `C = -xi*N/2` in the gap | the sign **and normalization** of `Omega` -- a symmetry cannot do this, since both valleys could be wrong by one factor | -1.4983 to -1.4993 vs -1.5 over dU = 25-200 meV |
+| **quantized gap slope** `dM/dmu = g_spin (e/hbar) C/(2 pi)` | the *relative* normalization of the two terms of `M` | measured/predicted = **1.00000000** at every dU |
+| two-band identity `Lz = -(dE/2) Oz` | `m` given `Omega`, hence the overall sign | exact, 0.00e+00 |
+
+The chain closes: the Chern number fixes `Omega`, the two-band identity then
+fixes `m`, and the gap slope fixes how the two combine.
+
+### Convergence (trilayer, dU = 100 meV, `max|M_rel|` in mu_B/nm^2)
+
+```
+ kmax_ev    nk     C(gap)   max|M_rel|
+     0.4   600   -1.42738     0.468665      <- the orbit-tracing patch is too small
+     0.9   600   -1.49583     0.492356
+     1.4   600   -1.49906     0.493978      <- default
+     2.0   600   -1.49971     0.493770
+     1.4   300   -1.49906     0.494253
+     1.4   900   -1.49905     0.493606
+```
+
+The error is **patch size, not mesh**: tripling `NK` moves nothing, while
+`KMAX_EV` matters a lot.  The Berry curvature has a power-law tail, so the
+`kmax_ev = 0.40` that is right for tracing orbits (where only the enclosed
+area matters) leaves 2.4% of the curvature outside the patch.  `eta` is
+likewise a non-issue -- 4e-3 to 2.5e-4 eV moves `max|M_rel|` by 0.1%.
+
+### Where it does not apply
+
+* **dU = 0.**  Same limitation as the semiclassical fan, for the same reason:
+  the chiral touching is gapless, its Berry curvature is a delta function that
+  no grid sum resolves, and every quantity collapses to zero.  `du_list`
+  **raises** rather than returning a plausible zero, and
+  `test_gapless_du_zero_gives_no_curvature` pins the behaviour so it is
+  recognised as this known limit rather than investigated as a bug.
+* **Single particle, as everywhere else here.**  No interaction-driven
+  valley polarisation; this is the moment a valley would carry *if* it were
+  the occupied one.
+
+Scale, for orientation: `max|M_rel|` runs 0.13, 0.26, 0.49, 0.88 mu_B/nm^2 at
+dU = 25, 50, 100, 200 meV -- roughly linear in dU over this range.
+
 ## Semiclassical Onsager fan
 
 An independent route to the same spectrum: trace constant-energy orbits at
@@ -868,7 +1103,20 @@ The machinery is the engine in `hofstadter/source_code/semiclassical`, which is
 otherwise driven by a moire bilayer.  Nothing in that tree is modified --
 `abc_ll.semiclassical.engine()` imports `isoenergy.get_energy_resolved_data`
 and `onsager.onsager_fan_band` and calls them directly, which is its documented
-post-processing API.  Point `ABC_SEMICLASSICAL_DIR` elsewhere if the engine
+post-processing API.
+
+**Which half computes what.**  Worth being explicit, because it is easy to
+assume the engine owns the band-geometry quantities and it does not.
+`abc_ll/semiclassical.py::kubo` computes the Berry curvature `Oz` and the
+orbital moment `Lz` **here**, by a Kubo sum over states on a k patch, mirroring
+the engine's `bandstructure.py::_kpoint_worker` term for term; the engine is
+handed those arrays and contributes the contour tracing, the orbit areas and
+the quantization.  So `Oz` and `Lz` are available without the engine present,
+which is what `abc_ll/orbital.py` uses.  Note also that the engine's `dL_dE` is
+`int d2k (-df/dE) Lz` -- a Fermi-surface derivative of the **self-rotation part
+only**, with no `(mu - E) Omega` term.  It is the right object for the Onsager
+condition and the wrong one for a magnetization; see
+[Orbital magnetization](#orbital-magnetization).  Point `ABC_SEMICLASSICAL_DIR` elsewhere if the engine
 moves -- its default is one machine's local path, so **on any other machine
 this section needs that variable set**, and without it the exporter raises
 and the six tests that use it skip.
